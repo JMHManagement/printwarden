@@ -1,0 +1,56 @@
+# Copy to config.toml and fill in. config.toml is gitignored: it holds secrets.
+
+# --- the printer (required) ---
+printer_ip = "192.0.2.10"        # the printer's LAN address (give it a DHCP reservation)
+printer_serial = ""              # on the printer: Settings -> Device
+access_code = ""                 # on the printer: Settings -> WLAN or LAN. Newer firmware also needs LAN-only mode and Developer Mode on
+                                 # for start, pause and stop (see docs/firmware.md)
+printer_model = "A1"             # "A1" or "P1S" (the P1S is supported but not yet tested on real hardware)
+start_url = "file:///sdcard/"    # where start commands look for the file on the printer (if a P1S can't find it, see docs/troubleshooting.md)
+
+# --- ports ---
+dashboard_port = 8080            # web dashboard, local network
+remote_port = 8790               # claude.ai connector (bind it behind your https front end)
+
+# --- Claude connector (public internet; see docs/using-claude.md) ---
+public_url = ""                  # your https address for this machine, no trailing slash,
+                                 # e.g. "https://printer.<your-tailnet>.ts.net"
+password_hash = ""               # written by the dashboard (Printer, Settings, Claude connector)
+
+# --- dashboard ---
+pin_hash = ""                    # 6-digit PIN hash; set on the dashboard's first visit
+secure_url = ""                  # the dashboard's https address (e.g. Tailscale Serve), for phone notifications
+webcam_device = ""               # e.g. "/dev/webcam"; empty = no USB webcam
+timelapse_mb = 2000               # disk budget for timelapse frames; the oldest finished jobs' frames go first
+
+# --- watcher ---
+watch_enabled = true
+anthropic_api_key = ""           # empty = no Claude checks (detector only)
+watch_model = "claude-opus-5-5"
+# Which model judges the pictures. Empty = "anthropic" if anthropic_api_key is set, else "none"
+# (detector only). See docs/local-judge.md. The pause rules do not depend on the model.
+# judge = ""                     # "anthropic" | "openai" (any OpenAI-compatible server) | "none"
+# judge_url = ""                 # for "openai": base URL, e.g. "http://localhost:11434/v1"
+# judge_api_key = ""             # for "openai"; may be empty for a local server
+# judge_model = ""               # for "openai" (required); "anthropic" uses watch_model above
+watch_effort = "medium"          # Claude's thinking effort per look
+# Claude's own looks. The detector (below) is the main watch and makes Claude look at once when
+# it is suspicious; these are the backup for what it can't see. Equal minute values = fixed interval.
+watch_per_print = 8              # about this many looks per print, spaced by its estimated length,
+watch_min_minutes = 3            # ...no closer than this
+watch_max_minutes = 15           # ...and no further apart than this
+watch_minutes = 10               # when the print's length is unknown
+watch_early_minutes = 1.5        # during the first layers, where adhesion fails
+watch_early_layers = 10
+watch_blind_minutes = 5          # at most this far apart while the detector is off or silent
+bed_check = true                 # before a start the judge looks at the cameras and says if the bed is empty
+watch_room_notes = ""             # what the cameras see that never moves (a cable, a lamp, a window), so the watcher knows it is not filament; see docs/watcher.md
+watch_expected = true              # also give Claude the slicer's toolpath so far, drawn from above (never shown)
+watch_shots = 3                  # webcam pictures per look, a few seconds apart
+verdict_keep_photos = 500        # keep pictures of this many newest looks; labelled looks keep theirs
+detector_url = ""                # Obico ml_api, e.g. "http://127.0.0.1:3333"; empty = off
+detector_image_url = ""          # the picture the detector fetches, as seen from its container
+
+# --- webhook (optional) ---
+webhook_url = ""                 # POST JSON events (job started/ended, alerts, non-ok looks) here; empty = off
+webhook_secret = ""              # if set, bodies are signed: X-Printwarden-Signature: sha256=<HMAC-SHA256>

@@ -1,0 +1,24 @@
+# Run Printwarden at boot on a Linux server (a Raspberry Pi, a mini PC, a home server): a system-wide service.
+# On a desktop or laptop, `./install.sh --desktop` (tray icon) or `./install.sh --service` (a systemd --user service) is easier.
+# The service user must own the folder and be the one who ran setup (config.toml is readable only by its owner):
+#   sudo useradd --system --create-home --home-dir /opt/printwarden printwarden
+#   sudo cp -r . /opt/printwarden && sudo chown -R printwarden /opt/printwarden
+#   sudo -u printwarden /opt/printwarden/install.sh        # makes the .venv; the setup page writes config.toml
+#   sudo cp deploy/printwarden.service /etc/systemd/system/ && sudo systemctl enable --now printwarden
+# Stop the install.sh run (Ctrl-C) once the dashboard has started, then let systemd take over.
+# Edit the two paths and the user below to match where you put it.
+[Unit]
+Description=Printwarden (Bambu Lab dashboard and failure watcher)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=printwarden
+WorkingDirectory=/opt/printwarden
+ExecStart=/opt/printwarden/.venv/bin/python -m printer_control
+Restart=always
+RestartForceExitStatus=75
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

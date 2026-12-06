@@ -1,0 +1,25 @@
+# One-line install (no clone): see README.md.  From a checkout: docker compose up -d         then:  docker compose logs printwarden   (the setup link is printed there)
+services:
+  printwarden:
+    image: ghcr.io/jmhmanagement/printwarden:latest
+    # Developers, to build from this checkout instead of pulling the image:
+    # build: .
+    restart: unless-stopped
+    # Linux: the container shares the host's network, so it can find the printer and reach its camera.
+    network_mode: host
+    volumes:
+      - printwarden-data:/data
+    # A USB webcam (Linux): uncomment, then enter /dev/video0 in the setup page. The container runs as a normal
+    # user, so it also needs the host's `video` group (find its number: getent group video).
+    # devices:
+    #   - /dev/video0:/dev/video0
+    # group_add:
+    #   - "44"
+
+    # Docker Desktop on Windows or macOS has no host networking. Remove `network_mode: host` above, use this
+    # instead, and type the printer's address into the setup page (the automatic search can't see past Docker):
+    # ports:
+    #   - "8080:8080"
+
+volumes:
+  printwarden-data:

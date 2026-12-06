@@ -1,0 +1,11 @@
+mcp
+paho-mqtt>=2
+uvicorn
+pytest
+httpx
+anthropic>=1.13
+pillow
+numpy
+trimesh
+manifold3d
+pystray

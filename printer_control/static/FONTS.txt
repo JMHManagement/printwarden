@@ -1,0 +1,7 @@
+Fonts in this folder are redistributed under the SIL Open Font License 1.1
+(https://openfontlicense.org), as packaged by Fontsource (https://fontsource.org):
+
+- Bricolage Grotesque (Copyright The Bricolage Grotesque Project Authors)
+- DM Mono (Copyright The DM Mono Project Authors)
+- IBM Plex Mono (Copyright IBM Corp.)
+- Barlow Condensed (Copyright The Barlow Project Authors)

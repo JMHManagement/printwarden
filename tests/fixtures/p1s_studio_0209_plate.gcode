@@ -1,0 +1,471 @@
+; EXECUTABLE_BLOCK_START
+M73 P0 R21
+M201 X20000 Y20000 Z500 E5000
+M203 X500 Y500 Z20 E30
+M204 P20000 R5000 T20000
+M205 X9.00 Y9.00 Z3.00 E2.50
+M106 S0
+M106 P2 S0
+; FEATURE: Custom
+;===== machine: P1S-0.4 ========================
+;===== date: 20251031 =====================
+;===== turn on the HB fan & MC board fan =================
+M104 S75 ;set extruder temp to turn on the HB fan and prevent filament oozing from nozzle
+M710 A1 S255 ;turn on MC fan by default(P1S)
+;===== reset machine status =================
+M290 X40 Y40 Z2.6666666
+G91
+M17 Z0.4 ; lower the z-motor current
+G380 S2 Z30 F300 ; G380 is same as G38; lower the hotbed , to prevent the nozzle is below the hotbed
+G380 S2 Z-25 F300 ;
+G1 Z5 F300;
+G90
+M17 X1.2 Y1.2 Z0.75 ; reset motor current to default
+M960 S5 P1 ; turn on logo lamp
+G90
+M220 S100 ;Reset Feedrate
+M221 S100 ;Reset Flowrate
+M73.2   R1.0 ;Reset left time magnitude
+M1002 set_gcode_claim_speed_level : 5
+M221 X0 Y0 Z0 ; turn off soft endstop to prevent protential logic problem
+G29.1 Z0 ; clear z-trim value first
+M204 S10000 ; init ACC set to 10m/s^2
+
+;===== heatbed preheat ====================
+M1002 gcode_claim_action:54
+M140 S55 ;set bed temp
+M190 S55 ;wait for bed temp
+
+
+
+;=============turn on fans to prevent PLA jamming=================
+
+    
+    M106 P3 S180
+    ;Prevent PLA from jamming
+
+M106 P2 S100 ; turn on big fan ,to cool down toolhead
+
+;===== prepare print temperature and material ==========
+M104 S220 ;set extruder temp
+G91
+G0 Z10 F1200
+G90
+G28 X
+M975 S1 ; turn on
+G1 X60 F12000
+G1 Y245
+G1 Y265 F3000
+M620 M
+M620 S0A   ; switch material if AMS exist
+    M109 S220
+    G1 X120 F12000
+
+    G1 X20 Y50 F12000
+    G1 Y-3
+    T0
+    G1 X54 F12000
+    G1 Y265
+    M400
+M621 S0A
+M620.1 E F299.339 T240
+
+
+M412 S1 ; ===turn on filament runout detection===
+
+M109 S250 ;set nozzle to common flush temp
+M106 P1 S0
+G92 E0
+M73 P2 R20
+G1 E50 F200
+M400
+M104 S220
+G92 E0
+M73 P23 R16
+G1 E50 F200
+M400
+M106 P1 S255
+G92 E0
+G1 E5 F300
+M109 S200 ; drop nozzle temp, make filament shink a bit
+G92 E0
+M73 P24 R16
+G1 E-0.5 F300
+
+M73 P25 R15
+G1 X70 F9000
+G1 X76 F15000
+G1 X65 F15000
+G1 X76 F15000
+G1 X65 F15000; shake to put down garbage
+G1 X80 F6000
+G1 X95 F15000
+G1 X80 F15000
+G1 X165 F15000; wipe and shake
+M400
+M106 P1 S0
+;===== prepare print temperature and material end =====
+
+
+;===== wipe nozzle ===============================
+M1002 gcode_claim_action : 14
+M975 S1
+M106 S255
+G1 X65 Y230 F18000
+G1 Y264 F6000
+M109 S200
+G1 X100 F18000 ; first wipe mouth
+
+G0 X135 Y253 F20000  ; move to exposed steel surface edge
+G28 Z P0 T300; home z with low precision,permit 300deg temperature
+G29.2 S0 ; turn off ABL
+G0 Z5 F20000
+
+G1 X60 Y265
+G92 E0
+G1 E-0.5 F300 ; retrack more
+G1 X100 F5000; second wipe mouth
+G1 X70 F15000
+G1 X100 F5000
+G1 X70 F15000
+G1 X100 F5000
+G1 X70 F15000
+M73 P26 R15
+G1 X100 F5000
+G1 X70 F15000
+G1 X90 F5000
+G0 X128 Y261 Z-1.5 F20000  ; move to exposed steel surface and stop the nozzle
+M104 S140 ; set temp down to heatbed acceptable
+M106 S255 ; turn on fan (G28 has turn off fan)
+
+M221 S; push soft endstop status
+M221 Z0 ;turn off Z axis endstop
+G0 Z0.5 F20000
+G0 X125 Y259.5 Z-1.01
+G0 X131 F211
+G0 X124
+G0 Z0.5 F20000
+G0 X125 Y262.5
+G0 Z-1.01
+G0 X131 F211
+G0 X124
+G0 Z0.5 F20000
+G0 X125 Y260.0
+G0 Z-1.01
+G0 X131 F211
+G0 X124
+G0 Z0.5 F20000
+G0 X125 Y262.0
+G0 Z-1.01
+G0 X131 F211
+G0 X124
+G0 Z0.5 F20000
+G0 X125 Y260.5
+G0 Z-1.01
+G0 X131 F211
+G0 X124
+G0 Z0.5 F20000
+G0 X125 Y261.5
+G0 Z-1.01
+G0 X131 F211
+G0 X124
+G0 Z0.5 F20000
+G0 X125 Y261.0
+G0 Z-1.01
+G0 X131 F211
+G0 X124
+G0 X128
+G2 I0.5 J0 F300
+G2 I0.5 J0 F300
+G2 I0.5 J0 F300
+G2 I0.5 J0 F300
+
+M109 S140 ; wait nozzle temp down to heatbed acceptable
+G2 I0.5 J0 F3000
+G2 I0.5 J0 F3000
+G2 I0.5 J0 F3000
+G2 I0.5 J0 F3000
+
+M221 R; pop softend status
+G1 Z10 F1200
+M400
+G1 Z10
+G1 F30000
+G1 X230 Y15
+G29.2 S1 ; turn on ABL
+;G28 ; home again after hard wipe mouth
+M106 S0 ; turn off fan , too noisy
+;===== wipe nozzle end ================================
+
+
+;===== bed leveling ==================================
+M1002 judge_flag g29_before_print_flag
+M622 J1
+
+    M1002 gcode_claim_action : 1
+    G29 A X118 Y118 I20 J20
+    M400
+    M500 ; save cali data
+
+M623
+;===== bed leveling end ================================
+
+;===== home after wipe mouth============================
+M1002 judge_flag g29_before_print_flag
+M622 J0
+
+    M1002 gcode_claim_action : 13
+    G28
+
+M623
+;===== home after wipe mouth end =======================
+
+M975 S1 ; turn on vibration supression
+
+
+;=============turn on fans to prevent PLA jamming=================
+
+    
+    M106 P3 S180
+    ;Prevent PLA from jamming
+
+M106 P2 S100 ; turn on big fan ,to cool down toolhead
+
+
+M104 S220 ; set extrude temp earlier, to reduce wait time
+
+;===== mech mode fast check============================
+G1 X128 Y128 Z10 F20000
+M400 P200
+M970.3 Q1 A7 B30 C80  H15 K0
+M974 Q1 S2 P0
+
+G1 X128 Y128 Z10 F20000
+M400 P200
+M970.3 Q0 A7 B30 C90 Q0 H15 K0
+M974 Q0 S2 P0
+
+M975 S1
+G1 F30000
+G1 X230 Y15
+G28 X ; re-home XY
+;===== fmech mode fast check============================
+
+
+;===== nozzle load line ===============================
+M975 S1
+G90
+M83
+T1000
+G1 X18.0 Y1.0 Z0.8 F18000;Move to start position
+M109 S220
+G1 Z0.2
+G0 E2 F300
+G0 X240 E15 F4800
+G0 Y11 E0.700 F1200
+G0 X239.5
+G0 E0.2
+G0 Y1.5 E0.700
+G0 X18 E15 F4800
+M400
+
+;===== for Textured PEI Plate , lower the nozzle as the nozzle was touching topmost of the texture when homing ==
+;curr_bed_type=Textured PEI Plate
+
+G29.1 Z-0.04 ; for Textured PEI Plate
+
+;========turn off light and wait extrude temperature =============
+M1002 gcode_claim_action : 0
+M106 S0 ; turn off fan
+M106 P2 S0 ; turn off big fan
+M106 P3 S0 ; turn off chamber fan
+
+M975 S1 ; turn on mech mode supression
+; MACHINE_START_GCODE_END
+; filament start gcode
+M106 P3 S150
+
+
+;VT0 H-1
+G90
+G21
+M83 ; use relative distances for extrusion
+M981 S1 P20000 ;open spaghetti detector
+; CHANGE_LAYER
+; Z_HEIGHT: 0.2
+; LAYER_HEIGHT: 0.2
+G1 E-.8 F1800
+; layer num/total_layer_count: 1/100
+; update layer progress
+M73 L1
+M991 S0 P0 ;notify layer change
+M106 S0
+M106 P2 S0
+M204 S6000
+G1 Z.4 F30000
+;========Date 20250206========
+; SKIPPABLE_START
+; SKIPTYPE: timelapse
+M622.1 S1 ; for prev firmware, default turned on
+M1002 judge_flag timelapse_record_flag
+M622 J1
+ ; timelapse without wipe tower
+M971 S11 C10 O0
+M1004 S5 P1  ; external shutter
+
+M623
+; SKIPPABLE_END
+; OBJECT_ID: 15
+M73 P27 R15
+G1 X137.143 Y135.143
+G1 Z.2
+G1 E.8 F1800
+; FEATURE: Inner wall
+; LINE_WIDTH: 0.5
+G1 F3000
+M204 S500
+G1 X118.857 Y135.143 E.68108
+G1 X118.857 Y116.857 E.68108
+G1 X137.143 Y116.857 E.68108
+G1 X137.143 Y135.083 E.67884
+M204 S6000
+G1 X137.6 Y135.6 F30000
+; FEATURE: Outer wall
+G1 F3000
+M204 S500
+G1 X118.4 Y135.6 E.71513
+G1 X118.4 Y116.4 E.71513
+G1 X137.6 Y116.4 E.71513
+G1 X137.6 Y135.54 E.71289
+; WIPE_START
+G1 X135.6 Y135.546 E-.76
+; WIPE_END
+M73 P28 R15
+G1 E-.04 F1800
+M204 S6000
+G1 X135.776 Y127.916 Z.6 F30000
+G1 X136.026 Y117.04 Z.6
+G1 Z.2
+G1 E.8 F1800
+; FEATURE: Bottom surface
+; LINE_WIDTH: 0.50487
+G1 F6300
+M204 S500
+G1 X136.754 Y117.769 E.03879
+G1 X136.754 Y118.422 E.02459
+G1 X135.578 Y117.246 E.06262
+G1 X134.925 Y117.246 E.02459
+G1 X136.754 Y119.075 E.0974
+G1 X136.754 Y119.728 E.02459
+G1 X134.272 Y117.246 E.13217
+G1 X133.618 Y117.246 E.02459
+G1 X136.754 Y120.382 E.16695
+G1 X136.754 Y121.035 E.02459
+G1 X132.965 Y117.246 E.20173
+G1 X132.312 Y117.246 E.02459
+G1 X136.754 Y121.688 E.23651
+G1 X136.754 Y122.342 E.02459
+G1 X131.658 Y117.246 E.27129
+G1 X131.005 Y117.246 E.02459
+G1 X136.754 Y122.995 E.30607
+G1 X136.754 Y123.648 E.02459
+G1 X130.352 Y117.246 E.34084
+G1 X129.699 Y117.246 E.02459
+G1 X136.754 Y124.301 E.37562
+M73 P29 R15
+G1 X136.754 Y124.955 E.02459
+G1 X129.045 Y117.246 E.4104
+G1 X128.392 Y117.246 E.02459
+G1 X136.754 Y125.608 E.44518
+G1 X136.754 Y126.261 E.02459
+M73 P29 R14
+G1 X127.739 Y117.246 E.47996
+G1 X127.085 Y117.246 E.02459
+G1 X136.754 Y126.915 E.51474
+G1 X136.754 Y127.568 E.02459
+G1 X126.432 Y117.246 E.54951
+G1 X125.779 Y117.246 E.02459
+G1 X136.754 Y128.221 E.58429
+G1 X136.754 Y128.875 E.02459
+G1 X125.125 Y117.246 E.61907
+G1 X124.472 Y117.246 E.02459
+G1 X136.754 Y129.528 E.65385
+G1 X136.754 Y130.181 E.02459
+G1 X123.819 Y117.246 E.68863
+G1 X123.166 Y117.246 E.02459
+G1 X136.754 Y130.834 E.72341
+G1 X136.754 Y131.488 E.02459
+G1 X122.512 Y117.246 E.75819
+G1 X121.859 Y117.246 E.02459
+G1 X136.754 Y132.141 E.79296
+G1 X136.754 Y132.794 E.02459
+G1 X121.206 Y117.246 E.82774
+G1 X120.552 Y117.246 E.02459
+G1 X136.754 Y133.448 E.86252
+G1 X136.754 Y134.101 E.02459
+G1 X119.899 Y117.246 E.8973
+G1 X119.246 Y117.246 E.02459
+G1 X136.754 Y134.754 E.93208
+G1 X136.101 Y134.754 E.02458
+G1 X119.246 Y117.899 E.89732
+G1 X119.246 Y118.552 E.02459
+G1 X135.448 Y134.754 E.86254
+G1 X134.795 Y134.754 E.02459
+G1 X119.246 Y119.205 E.82776
+G1 X119.246 Y119.859 E.02459
+G1 X134.141 Y134.754 E.79299
+G1 X133.488 Y134.754 E.02459
+G1 X119.246 Y120.512 E.75821
+G1 X119.246 Y121.165 E.02459
+G1 X132.835 Y134.754 E.72343
+G1 X132.182 Y134.754 E.02459
+G1 X119.246 Y121.818 E.68865
+M73 P30 R14
+G1 X119.246 Y122.472 E.02459
+G1 X131.528 Y134.754 E.65387
+G1 X130.875 Y134.754 E.02459
+G1 X119.246 Y123.125 E.61909
+G1 X119.246 Y123.778 E.02459
+G1 X130.222 Y134.754 E.58432
+G1 X129.568 Y134.754 E.02459
+G1 X119.246 Y124.432 E.54954
+G1 X119.246 Y125.085 E.02459
+G1 X128.915 Y134.754 E.51476
+G1 X128.262 Y134.754 E.02459
+G1 X119.246 Y125.738 E.47998
+G1 X119.246 Y126.392 E.02459
+G1 X127.608 Y134.754 E.4452
+G1 X126.955 Y134.754 E.02459
+G1 X119.246 Y127.045 E.41042
+G1 X119.246 Y127.698 E.02459
+G1 X126.302 Y134.754 E.37565
+G1 X125.649 Y134.754 E.02459
+G1 X119.246 Y128.351 E.34087
+G1 X119.246 Y129.005 E.02459
+G1 X124.995 Y134.754 E.30609
+G1 X124.342 Y134.754 E.02459
+G1 X119.246 Y129.658 E.27131
+G1 X119.246 Y130.311 E.02459
+G1 X123.689 Y134.754 E.23653
+G1 X123.035 Y134.754 E.02459
+G1 X119.246 Y130.965 E.20175
+G1 X119.246 Y131.618 E.02459
+G1 X122.382 Y134.754 E.16697
+G1 X121.729 Y134.754 E.02459
+G1 X119.246 Y132.271 E.1322
+G1 X119.246 Y132.924 E.02459
+G1 X121.076 Y134.754 E.09742
+G1 X120.422 Y134.754 E.02459
+G1 X119.246 Y133.578 E.06264
+G1 X119.246 Y134.231 E.02459
+G1 X119.975 Y134.96 E.03881
+; CHANGE_LAYER
+; Z_HEIGHT: 0.4
+; LAYER_HEIGHT: 0.2
+; WIPE_START
+G1 F6300
+G1 X119.246 Y134.231 E-.39179
+G1 X119.246 Y133.578 E-.24825
+G1 X119.469 Y133.801 E-.11996
+; MACHINE_END_GCODE_START
+; EXECUTABLE_BLOCK_END

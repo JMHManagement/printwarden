@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+data/
+config.toml
+remote_state.json
+*.jpg
+*.3mf
+LOCAL-DEPLOY.md
+session_secret
+printwarden.ico
+printwarden.log*
+tray.lock
+tray.stop

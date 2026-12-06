@@ -169,6 +169,7 @@ def test_slice_never_reads_a_previous_runs_result(tmp_path, monkeypatch):
     (out / "result.json").write_text(json.dumps(RESULT))   # stale success from an earlier slice
     (out / "part.gcode.3mf").write_bytes(b"old")
     monkeypatch.setattr(slicer, "load_profile", lambda kind, name: {"name": name, "type": kind})
+    monkeypatch.setattr(slicer, "PROFILES", tmp_path)                    # as if Bambu Studio were installed
     crashed = lambda *a, **k: None                           # Bambu Studio "ran" but wrote nothing
     with pytest.raises(PrinterError, match="no result"):
         slicer.slice_model(model, out, "0.20mm Standard", "Bambu PLA Basic", {}, run=crashed)

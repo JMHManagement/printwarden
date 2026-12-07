@@ -448,6 +448,18 @@ body[data-loading] .chip.skel{min-width:86px;height:32px}
 #f-shelf li+li .spool{border-top:1px solid var(--line)}
 .spool .bar{grid-column:2/-1}
 .low{color:var(--warn);font-weight:600}
+/* the AMS: one block per unit, a row per slot; the same grid is used for the filament page's slot list */
+.amshead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:12px 0 4px;font-size:14px}
+.amshead:first-of-type{padding-top:0}
+.amsrow{display:grid;grid-template-columns:30px 16px 1fr auto;gap:2px 10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:14px;min-height:44px}
+.amsrow .lab{font:500 13px/1 var(--mono);color:var(--ink2)}
+.amsrow .sw.none{background:transparent;box-shadow:inset 0 0 0 1px var(--line2)}
+.amsrow.vacant{color:var(--ink3)}   /* not .empty: that class is the page's empty-state card */
+.amsrow .now{grid-column:3/-1;font-size:12px;color:var(--ink);font-weight:600}
+.amspick{display:grid;gap:6px;padding:10px 0;border-top:1px solid var(--line)}
+.amspick:first-of-type{border-top:0}
+.amspick .what{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:var(--ink)}
+.amspick select{height:44px;font-size:15px}
 .steps li{display:grid;grid-template-columns:28px 1fr;gap:4px;padding:10px 0;border-top:1px solid var(--line)}
 .steps li:first-child{border-top:0}
 .steps b{font-size:22px;line-height:1.1}
@@ -881,6 +893,7 @@ body:has(#transport>.lock:not([hidden])) #startnext{opacity:.38}
     <div class="row"><span style="font-weight:600;font-size:15px;color:var(--ink)">Light</span><button class="switch" id="p-light" role="switch" aria-checked="false" aria-label="Light" data-guard></button></div>
     <div id="p-heat"></div>
   </section>
+  <section class="sec card" id="p-ams" hidden></section>
   <p class="msg" id="p-msg" hidden></p>
   <section class="sec card" style="padding:0 16px">
     <a class="row nav" href="#/filament"><span>Filament</span><span class="navval"><span class="k" id="p-filrow"></span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></span></a>
@@ -895,6 +908,7 @@ body:has(#transport>.lock:not([hidden])) #startnext{opacity:.38}
   <a class="back-link" href="#/printer"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>Printer</a>
   <div class="pagehead"><h1 class="h1">Filament</h1><a class="btn solid sm" href="#/spool/new"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add spool</a></div>
   <div class="foot" style="margin:0 0 12px;padding-top:0"><button class="btn" id="f-scan" type="button" data-guard>Scan a spool</button><input type="file" id="f-scanfile" accept="image/*" capture="environment" hidden></div>
+  <div id="f-slotwrap" hidden style="margin:0 0 12px"><label class="lbl" for="f-slot">Put a spool from the shelf on</label><select id="f-slot"></select></div>
   <p class="msg" id="f-msg" hidden></p>
   <section class="sec card" id="scan" hidden>
     <h2 class="h2">Check the spool</h2>
@@ -912,6 +926,7 @@ body:has(#transport>.lock:not([hidden])) #startnext{opacity:.38}
         <div><label class="lbl" for="sc-bmax">Bed max, C</label><input id="sc-bmax" type="number" inputmode="numeric" placeholder="optional"></div>
       </div>
       <div><label class="lbl" for="sc-name">Name</label><input id="sc-name" maxlength="60"></div>
+      <div id="sc-slotwrap" hidden><label class="lbl" for="sc-slot">Goes on</label><select id="sc-slot"></select></div>
       <label class="row"><span>Loaded now</span><input type="checkbox" id="sc-loaded"></label>
       <label class="row"><span>Set on printer</span><input type="checkbox" id="sc-set" disabled></label>
     </div>
@@ -919,6 +934,7 @@ body:has(#transport>.lock:not([hidden])) #startnext{opacity:.38}
     <div class="foot"><button class="btn solid" id="sc-add" type="button" data-guard>Add spool</button><button class="btn" id="sc-cancel" type="button">Cancel</button></div>
   </section>
   <div id="f-loaded"></div>
+  <section class="sec" id="f-amswrap" hidden><h2 class="h2">In the AMS</h2><ul id="f-ams" style="margin-top:4px"></ul></section>
   <section class="sec" id="f-shelfwrap"><h2 class="h2">On the shelf</h2><ul id="f-shelf" style="margin-top:4px"></ul></section>
  </div>
 </main>
@@ -937,6 +953,11 @@ body:has(#transport>.lock:not([hidden])) #startnext{opacity:.38}
     </div>
     <div><label class="lbl" for="s-name">Name</label><input id="s-name" maxlength="60" placeholder="e.g. PETG black"></div>
     <div><label class="lbl" for="s-left">Left on the spool now, g</label><input id="s-left" type="number" inputmode="numeric"><p class="s" style="margin-top:6px">Weighed it? Type the real number.</p></div>
+  </div>
+  <div id="s-slotwrap" hidden style="margin-top:16px">
+    <label class="lbl" for="s-slot">Where it is on the printer</label><select id="s-slot"></select>
+    <p class="s" style="margin-top:6px">This only records where the spool is. It doesn't change what the printer thinks is in the slot.</p>
+    <button class="btn" id="s-place" type="button" data-guard style="margin-top:10px">Record it there</button>
   </div>
   <p class="msg" id="s-msg" hidden></p>
   <div class="foot">
@@ -1030,6 +1051,11 @@ body:has(#transport>.lock:not([hidden])) #startnext{opacity:.38}
     <div class="pick"><i class="plate" id="sh-plate"></i><span class="nm" id="sh-name"></span></div>
     <div class="bedshot bleed"><img id="sh-photo" alt="A fresh photo of the bed"><div class="vmsg" id="sh-photomsg" style="color:#B1B5B0">Taking a photo…</div></div>
     <div class="bedrow"><span class="cap" id="sh-photocap"></span><button class="link" id="sh-newphoto" type="button">New photo</button></div>
+    <div class="opts" id="sh-ams" hidden>
+      <h2 class="h2">Filament for this print</h2>
+      <div id="sh-amslist"></div>
+      <p class="s" id="sh-amsmsg" style="padding:0 0 10px"></p>
+    </div>
     <div class="opts">
       <h2 class="h2">Print options</h2>
       <div class="row"><span>Bed leveling<br><span class="s">On by default</span></span><button class="switch" id="o-level" type="button" role="switch" aria-checked="true" aria-label="Bed leveling, on by default"></button></div>
@@ -1270,7 +1296,7 @@ async function refresh() {
   S.error = data.error;
   if (!wasOnline && S.online && !firstDone) firstDone = true;
   const dot = $('dot'); if (S.online) { dot.classList.remove('beat'); void dot.offsetWidth; dot.classList.add('beat'); }
-  stateClass(); access(); alerts(); renderNow(); mini(); titleAndIcon();
+  stateClass(); access(); alerts(); renderNow(); renderAms(); amsAppeared(); mini(); titleAndIcon();
   if (body.hasAttribute('data-loading')) { body.removeAttribute('data-loading'); $('now').removeAttribute('aria-busy'); if (!S.cameras.length) $('cmsg').hidden = true; }
   checkJob();
   if (['printer', 'settings', 'details', 'files'].includes(route.page)) renderPage();
@@ -2764,6 +2790,7 @@ const SPEEDS = ['silent', 'standard', 'sport', 'ludicrous'], cap = w => w[0].toU
 let fanSet = null, pendingSpeed = '', pendingFan = null;
 function renderPrinter() {
   const s = S.status || {}, on = S.online, running = on && s.printing, idle = idleReady();
+  renderAms();
   setText($('p-speednow'), running && s.speed ? 'now ' + cap(s.speed) : 'while printing');
   const sb = $('p-speed');
   if (!sb.children.length) sb.replaceChildren(...SPEEDS.map(v => { const b = el('button', null, cap(v)); b.type = 'button'; b.dataset.v = v; b.dataset.guard = ''; return b; }));
@@ -2809,10 +2836,57 @@ $('p-fanyes').onclick = fanDo;
 $('p-fanno').onclick = () => { pendingFan = null; $('p-fanask').hidden = true; renderPrinter(); };
 $('p-light').onclick = () => pDo('/api/light', {on: !(S.status && S.status.light === 'on')});
 
+// ---------- the AMS ----------
+// What the printer reports (S.status.ams: units with their slots, which slot is feeding) and the slot labels a
+// spool can be put in. Only shown when an AMS is attached: with none, the page is as it was.
+const hasAms = () => !!(S.status && S.status.ams);
+const amsSlots = () => hasAms() ? S.status.ams.units.flatMap(u => u.slots) : [];
+const slotChoices = () => [...amsSlots().map(x => x.slot), 'Ext'];
+const cssColor = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '';
+function fillSlotSelect(sel, value, none) {         // rebuilt only when the choices change, so a pick survives a refresh
+  const opts = (none ? [['', 'Not on the printer']] : []).concat(slotChoices().map(l => [l, l === 'Ext' ? 'Ext (the external spool)' : l]));
+  const key = opts.map(o => o[0]).join(',');
+  if (sel.dataset.k !== key) { sel.dataset.k = key; sel.replaceChildren(...opts.map(([v, t]) => { const o = el('option', null, t); o.value = v; return o; })); }
+  else if (value === undefined) return;
+  sel.value = opts.some(o => o[0] === value) ? value : none ? '' : 'Ext';
+}
+function amsWhat(sl) {
+  if (sl.empty) return 'Empty';
+  if (!sl.name) return sl.type || 'Unknown filament';
+  return !sl.type || sl.name.toUpperCase().includes(sl.type.toUpperCase()) ? sl.name : sl.type + ' · ' + sl.name;
+}
+function amsRow(label, sl, inUse) {
+  const row = el('div', 'amsrow' + (sl.empty ? ' vacant' : ''));
+  const sw = el('i', 'sw' + (cssColor(sl.color) ? '' : ' none')); if (cssColor(sl.color)) sw.style.background = sl.color;
+  const left = sl.empty ? '' : sl.remain_percent != null ? sl.remain_percent + '% left' : '? left';
+  row.append(el('span', 'lab', label), sw, el('span', null, amsWhat(sl)), el('span', 'k', left));
+  if (inUse) row.append(el('span', 'now', 'Feeding the printer now'));
+  return row;
+}
+let amsWas = false;                                 // the pages that offer slot choices were drawn before the status arrived (or the AMS came or went)
+function amsAppeared() { const has = hasAms(); if (has !== amsWas && ['filament', 'spool'].includes(route.page)) { delete $('spool').dataset.for; renderPage(); } amsWas = has; }
+function renderAms() {
+  const a = S.status && S.status.ams, card = $('p-ams');
+  card.hidden = !a;
+  if (!a) return;
+  const kids = [el('h2', 'h2', 'AMS')];
+  for (const u of a.units) {
+    const head = el('div', 'amshead'); head.append(el('b', null, 'Unit ' + u.name));
+    const hum = u.humidity_percent != null ? 'Humidity ' + u.humidity_percent + '%' : u.humidity_level != null ? 'Humidity level ' + u.humidity_level : '';
+    head.append(el('span', 'k', hum));
+    kids.push(head, ...u.slots.map(sl => amsRow(sl.slot, sl, sl.active)));
+  }
+  const ext = S.status.filament;
+  const head = el('div', 'amshead'); head.append(el('b', null, 'External spool'));
+  kids.push(head, amsRow('Ext', ext ? {empty: false, type: ext.type, color: ext.color, name: null, remain_percent: ext.remain_percent} : {empty: true}, a.active === 'Ext'));
+  card.replaceChildren(...kids);
+}
+
 // ---------- Filament ----------
 function renderFilament() {
   const spools = (S.library && S.library.spools) || [], loaded = spools.find(s => s.loaded);
   const box = $('f-loaded');
+  $('f-slotwrap').hidden = !hasAms(); fillSlotSelect($('f-slot'));
   document.querySelector('#filament .pagehead .btn').hidden = !spools.length;
   if (!spools.length) {
     const add = el('a', 'btn solid sm', 'Add spool'); add.href = '#/spool/new';
@@ -2832,13 +2906,25 @@ function renderFilament() {
     const line = need ? 'This print needs about ' + grams(need) + ' more. ' + (loaded.remaining_g >= need ? 'Enough for it.' : 'That may not be enough.') : '';
     const edit = el('a', 'link', 'Correct or change it'); edit.href = '#/spool/' + loaded.id;
     const onPrinter = el('button', 'link', 'Set on printer'); onPrinter.type = 'button'; onPrinter.dataset.guard = ''; onPrinter.style.marginLeft = '16px';
-    onPrinter.onclick = () => setOnPrinter(loaded.id);
+    onPrinter.onclick = () => setOnPrinter(loaded.id, 'Ext');
     box.replaceChildren(st, fig, bar, el('p', 's', line), edit, onPrinter);
     box.lastChild.previousSibling.style.marginTop = '8px';
   } else box.replaceChildren(el('p', 'm', 'No spool is marked as loaded. Open one and mark it.'));
-  const shelf = spools.filter(s => !s.loaded);
+  const inAms = spools.filter(s => s.slot && s.slot !== 'Ext').sort((a, b) => a.slot < b.slot ? -1 : 1);
+  const shelf = spools.filter(s => !s.loaded && !s.slot);
+  $('f-amswrap').hidden = !inAms.length;
   $('f-shelfwrap').hidden = !shelf.length;
   const warn = (S.library.settings && S.library.settings.spool_warning_g) || 50;
+  const spoolRow = (s, tag) => {
+    const a = el('a', 'spool'); a.href = '#/spool/' + s.id;
+    const sw = el('i', 'sw'); sw.style.background = s.color;
+    const nm = el('span'); nm.append(el('b', null, s.name || s.material)); if (tag || s.brand) nm.append(el('span', 'k', ' · ' + (tag || s.brand)));
+    const low = s.remaining_g < warn, g = el('span', low ? 'low' : '', grams(s.remaining_g) + (low ? ' · low' : ''));
+    const bar = el('div', 'bar thin'); const i = el('i'); i.style.width = clamp(s.remaining_g / s.total_g * 100, 0, 100) + '%'; if (low) i.style.background = 'var(--warn-fill)'; bar.append(i);
+    a.append(sw, nm, g, bar);
+    return a;
+  };
+  $('f-ams').replaceChildren(...inAms.map(s => { const row = el('li'); row.append(spoolRow(s, s.slot)); return row; }));
   $('f-shelf').replaceChildren(...shelf.map(s => {
     const a = el('a', 'spool'); a.href = '#/spool/' + s.id;
     const sw = el('i', 'sw'); sw.style.background = s.color;
@@ -2846,7 +2932,7 @@ function renderFilament() {
     const low = s.remaining_g < warn, g = el('span', low ? 'low' : '', grams(s.remaining_g) + (low ? ' · low' : ''));
     const bar = el('div', 'bar thin'); const i = el('i'); i.style.width = clamp(s.remaining_g / s.total_g * 100, 0, 100) + '%'; if (low) i.style.background = 'var(--warn-fill)'; bar.append(i);
     a.append(sw, nm, g, bar);
-    const onPrinter = el('button', 'link', 'Load on printer'); onPrinter.type = 'button'; onPrinter.dataset.guard = '';
+    const onPrinter = el('button', 'link', hasAms() ? 'Put on printer' : 'Load on printer'); onPrinter.type = 'button'; onPrinter.dataset.guard = '';
     onPrinter.onclick = () => setOnPrinter(s.id);
     const row = el('li'); row.append(a, onPrinter); return row;
   }));
@@ -2864,6 +2950,7 @@ function openScan(d, note) {
   $('sc-bmin').value = d.bed_min || ''; $('sc-bmax').value = d.bed_max || '';
   $('sc-name').value = d.name || '';
   $('sc-loaded').checked = true; $('sc-set').disabled = false; $('sc-set').checked = true;
+  $('sc-slotwrap').hidden = !hasAms(); fillSlotSelect($('sc-slot'), 'Ext');
   setText($('sc-note'), note); say($('sc-msg'), '');
   $('scan').hidden = false; $('scan').scrollIntoView({block: 'start', behavior: calm.matches ? 'auto' : 'smooth'});
 }
@@ -2894,12 +2981,14 @@ $('sc-add').onclick = async () => {
     total_g: Number($('sc-total').value) || 1000, nozzle_min: numOrNull('sc-nmin'), nozzle_max: numOrNull('sc-nmax'),
     bed_min: numOrNull('sc-bmin'), bed_max: numOrNull('sc-bmax'), name: $('sc-name').value || (mat + (cname ? ' ' + cname : '')),
     loaded: $('sc-loaded').checked, set_printer: $('sc-loaded').checked && $('sc-set').checked};
+  if (hasAms() && $('sc-slot').value) body.slot = $('sc-slot').value;
   try { const r = await post('/api/spool/add', body); say($('sc-msg'), r.message); $('scan').hidden = true; say($('f-msg'), r.message); await loadLibrary(); }
   catch (e) { say($('sc-msg'), e.message, true); }
 };
-async function setOnPrinter(id) {
+async function setOnPrinter(id, slot) {             // `slot` given: that slot; else the one chosen above (Ext with no AMS)
   say($('f-msg'), 'Setting the printer…');
-  try { const r = await post('/api/spool/set_printer', {id}); say($('f-msg'), r.message); await loadLibrary(); }
+  const body = slot ? {id, slot} : hasAms() && $('f-slot').value ? {id, slot: $('f-slot').value} : {id};
+  try { const r = await post('/api/spool/set_printer', body); say($('f-msg'), r.message); await loadLibrary(); }
   catch (e) { say($('f-msg'), e.message, true); }
 }
 const MATS = ['PLA', 'PETG', 'TPU', 'Other'];
@@ -2921,6 +3010,7 @@ function renderSpool() {
   $('s-name').value = fresh ? '' : s.name || '';
   $('s-left').value = fresh ? 1000 : Math.round(s.remaining_g);
   $('s-load').hidden = fresh || s.loaded; $('s-del').hidden = fresh;
+  $('s-slotwrap').hidden = fresh || !hasAms(); fillSlotSelect($('s-slot'), fresh ? '' : s.slot || '', true);
   say($('s-msg'), '');
 }
 function spoolBody() {
@@ -2934,6 +3024,7 @@ async function spoolDo(body, back) {
 }
 $('s-save').onclick = () => spoolDo(route.arg === 'new' ? {action: 'add', ...spoolBody()} : {action: 'update', id: route.arg, ...spoolBody()}, true);
 $('s-load').onclick = () => spoolDo({action: 'load', id: route.arg}, true);
+$('s-place').onclick = () => spoolDo({action: 'slot', id: route.arg, slot: $('s-slot').value || null}, true);
 let delArmed = 0;
 $('s-del').onclick = () => {
   if (Date.now() - delArmed > 5000) { delArmed = Date.now(); setText($('s-del'), 'Tap again to remove it'); setTimeout(() => setText($('s-del'), 'Remove spool'), 5000); return; }
@@ -3117,7 +3208,7 @@ async function wake() {
 $('st-wake').onclick = () => { wakeWanted = !wakeWanted; try { localStorage.setItem('wake', wakeWanted ? '1' : '0'); } catch (e) {} $('st-wake').setAttribute('aria-checked', String(wakeWanted)); wake(); };
 
 // ---------- start a print: (spool) · bed photo · server checks · result ----------
-const SH = {file: null, token: '', taken: 0, timer: 0, t0: 0, running: false};
+const SH = {file: null, token: '', taken: 0, timer: 0, t0: 0, running: false, plan: null, choice: [], block: ''};
 function sheetStep(step) {
   for (const s of ['fil', 'bed', 'checks', 'refused', 'started']) $('sh-' + s).hidden = s !== step;
   const cur = {fil: 'bed', bed: 'bed', checks: 'checks', refused: 'result', started: 'result'}[step];
@@ -3133,13 +3224,77 @@ async function openStart(file) {
   $('sheet').hidden = false; body.style.overflow = 'hidden';
   let g = file.grams;
   if (g == null) try { g = (await getJSON('/api/sliced?name=' + encodeURIComponent(file.name))).grams; } catch (e) {}
+  await loadPlan(file);
   const spool = S.library && (S.library.spools || []).find(s => s.loaded);
-  if (spool && g != null && spool.remaining_g < g) {
+  // With an AMS plan the external spool is not what feeds the print (unless the plan picked it), and each chosen slot is checked in the picker.
+  const usesExt = !SH.plan || (SH.plan.auto && (SH.plan.auto.slots || []).includes('Ext'));
+  if (usesExt && spool && g != null && spool.remaining_g < g) {
     setText($('sh-need'), grams(g)); setText($('sh-has'), grams(spool.remaining_g));
     $('sh-filbar').style.width = clamp(spool.remaining_g / g * 100, 0, 100) + '%';
     setText($('sh-filtext'), 'The loaded spool (' + (spool.name || spool.material) + ') looks too light for this job.');
     sheetStep('fil');
   } else bedStep();
+}
+// With an AMS: which slot feeds each filament the plate uses. The server proposes (auto), the owner can change
+// any of them, and /api/start gets "slots" only when this was shown; the server checks them again.
+async function loadPlan(file) {
+  SH.plan = null; SH.choice = []; SH.block = '';
+  const box = $('sh-ams'), msg = $('sh-amsmsg');
+  box.hidden = true; $('sh-amslist').replaceChildren(); setText(msg, '');
+  if (!hasAms()) return;
+  let plan = null;
+  try { plan = await getJSON('/api/ams/plan?name=' + encodeURIComponent(file.name)); }
+  catch (e) { box.hidden = false; setText(msg, "Couldn't read which filaments this file uses (" + e.message + ') The server will choose the slots itself.'); return; }
+  if (!plan.ams || !(plan.filaments || []).length) return;
+  SH.plan = plan; SH.choice = plan.filaments.map((f, i) => ((plan.auto || {}).slots || [])[i] || '');
+  box.hidden = false;
+  $('sh-amslist').replaceChildren(...plan.filaments.map((f, i) => planPicker(plan, f, i)));
+  updatePlan();
+}
+function slotText(sl) {                              // "A2 · PLA · 80%"
+  return [sl.slot, sl.name || sl.type, sl.remain_percent != null ? sl.remain_percent + '%' : null].filter(Boolean).join(' · ');
+}
+function planOptions(plan, f, i) {                   // the labels that can feed this filament: same type, not empty
+  const want = String(f.type || '').toUpperCase(), cand = (plan.auto && plan.auto.candidates) || {};
+  const out = (plan.slots || []).filter(sl => !sl.empty && String(sl.type || '').toUpperCase() === want).map(sl => [sl.slot, slotText(sl)]);
+  const extra = [...(cand[String(f.index)] || cand[String(i)] || []), ...(((plan.auto || {}).slots || [])[i] ? [plan.auto.slots[i]] : [])];
+  for (const l of extra) if (!out.some(o => o[0] === l)) out.push([l, l === 'Ext' ? 'Ext · the external spool' : l]);
+  return out;
+}
+function planPicker(plan, f, i) {
+  const wrap = el('div', 'amspick'), what = el('div', 'what'), sw = el('i', 'sw');
+  if (cssColor(f.color)) sw.style.background = f.color;
+  what.append(sw, 'Filament ' + (i + 1) + ' · ' + [f.type, f.grams != null ? grams(f.grams) : ''].filter(Boolean).join(' · '));
+  const sel = el('select'), opts = planOptions(plan, f, i);
+  sel.setAttribute('aria-label', 'Slot for filament ' + (i + 1));
+  const none = el('option', null, opts.length ? 'Choose a slot' : 'No slot holds ' + (f.type || 'this filament')); none.value = ''; sel.append(none);
+  for (const [v, t] of opts) { const o = el('option', null, t); o.value = v; sel.append(o); }
+  sel.disabled = !opts.length; sel.value = SH.choice[i] || '';
+  sel.onchange = () => { SH.choice[i] = sel.value; updatePlan(); };
+  wrap.append(what, sel); wrap.dataset.options = String(opts.length);
+  return wrap;
+}
+function updatePlan() {
+  const plan = SH.plan; if (!plan) return;
+  const auto = plan.auto || {}, fils = plan.filaments, ch = SH.choice;
+  const same = ch.every((v, i) => v === (auto.slots || [])[i]);
+  let block = '';
+  const bare = [...$('sh-amslist').children].findIndex(w => w.dataset.options === '0');
+  if (bare >= 0) block = 'No slot holds ' + (fils[bare].type || 'the filament') + ' for filament ' + (bare + 1) + '. Load some, or pick another file.';
+  else if (!ch.every(Boolean)) block = 'Choose a slot for each filament.';
+  else if (fils.length > 1 && ch.includes('Ext')) block = "The external spool can't be used together with AMS slots. Choose AMS slots.";
+  else if (ch.some((v, i) => ch.some((w, j) => j > i && w === v && (fils[i].type !== fils[j].type || (fils[i].color || '') !== (fils[j].color || ''))))) block = "Two different filaments can't use the same slot.";
+  const lines = [];
+  if (same && !(auto.ok === false)) lines.push(...(auto.notes || []));
+  if ((same || !ch.every(Boolean)) && auto.ok === false) lines.push(...(auto.problems || []));
+  if (!block) ch.forEach((l, i) => {                 // advisory: the spool recorded in that slot may be too light
+    const sp = l !== 'Ext' && S.library && (S.library.spools || []).find(x => x.slot === l);
+    if (sp && fils[i].grams != null && sp.remaining_g < fils[i].grams) lines.push('The spool in ' + l + ' has about ' + grams(sp.remaining_g) + ' left and filament ' + (i + 1) + ' needs about ' + grams(fils[i].grams) + '.');
+  });
+  if (block && !lines.includes(block)) lines.push(block);
+  SH.block = block;
+  setText($('sh-amsmsg'), lines.join(' '));
+  bedButton();
 }
 $('sh-anyway').onclick = bedStep;
 $('sh-change').onclick = closeStart;
@@ -3182,7 +3337,7 @@ function bedButton() {
   const age = SH.taken ? (Date.now() - SH.taken) / 1000 : 0, old = age > 60;
   setText($('sh-photocap'), SH.taken ? (old ? 'This photo is old. Take a new one.' : SH.camera + ' · taken ' + new Date(SH.taken).toLocaleTimeString() + ', ' + Math.round(age) + ' s ago') : '');
   $('sh-photocap').classList.toggle('old', old);
-  $('sh-start').disabled = !SH.token || old || $('sh-check').getAttribute('aria-checked') !== 'true';
+  $('sh-start').disabled = !SH.token || old || $('sh-check').getAttribute('aria-checked') !== 'true' || !!SH.block;
 }
 setInterval(() => { if (!$('sheet').hidden && !$('sh-bed').hidden) bedButton(); }, 1000);
 $('sh-newphoto').onclick = takePhoto;
@@ -3192,7 +3347,7 @@ $('sh-start').onclick = async () => {
   const tickClock = () => { const sec = (Date.now() - SH.t0) / 1000; setText($('sh-clock'), mmss(sec)); $('sh-wait').style.width = clamp(sec / 120 * 100, 0, 100) + '%'; };
   tickClock(); clearInterval(SH.timer); SH.timer = setInterval(tickClock, 1000);
   try {
-    await post('/api/start', {filename: SH.file.name, token: SH.token, bed_is_clear: true, bed_override: SH.override === true, ...startOptions()});
+    await post('/api/start', {filename: SH.file.name, token: SH.token, bed_is_clear: true, bed_override: SH.override === true, ...startOptions(), ...(SH.plan ? {slots: SH.choice} : {})});
     sheetStep('started'); $('sheet').hidden || setTimeout(() => { if (!$('sh-started').hidden) { closeStart(); go('#/now'); } }, 3000);
     loadLibrary(); loadHistory();
   } catch (e) { setText($('sh-reason'), e.message); sheetStep('refused'); if ($('sheet').hidden) $('sheet').hidden = false; }

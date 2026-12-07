@@ -40,7 +40,10 @@ The P1S is supported but has not been run on a real printer yet, so these are th
   the A1's file checks on it; fix the line.
 - **A file is refused with "It was sliced for ..., not a Bambu Lab P1S".** Slice for the **Bambu Lab P1S** with the right nozzle; a file for
   another printer (a P1P, an A1) is refused on purpose.
-- **A filament with an AMS fitted:** only the external spool is used; a file that needs several filaments is refused.
+- **A filament with an AMS fitted:** on a P1S the AMS slots are used when the file's filaments match them (see
+  [the AMS](safety.md#the-ams)). A start that is refused lists which filament has no slot or several, and says to choose slots
+  in the start dialog (or `slots` in `start_print`). On an A1 only the external spool is used, and a file that needs several
+  filaments is refused. The dashboard shows no AMS panel when the printer reports none: check the Printer page and that the AMS is powered.
 - **Watcher verdicts look off.** Its P1S wording has not been checked on real P1S pictures. Rate the looks Right/Wrong and read the scorecard.
 
 ## Cameras
@@ -93,6 +96,9 @@ The P1S is supported but has not been run on a real printer yet, so these are th
 - **"Bambu Studio isn't installed":** slicing needs Bambu Studio's command line on this computer; see
   [where it is looked for](slicing.md#finding-bambu-studio). Otherwise slice in Bambu Studio and upload the
   `.gcode.3mf` with New job. Restart PrintWarden after installing it.
+- **"The slicer used more than N GB and was stopped":** the slice hit `slicer_memory_gb` (default `auto`: half this computer's memory; Windows only) and
+  was killed, so nothing was sliced or sent. Use a simpler model or one filament, or raise `slicer_memory_gb` in
+  `config.toml`; `0` turns the cap off. See [the memory cap](slicing.md#the-slicers-memory-cap).
 - **No timelapse video:** needs `ffmpeg`; frames are kept per layer within `timelapse_mb`. A print with no layer
   number from the printer falls back to one frame every two minutes.
 

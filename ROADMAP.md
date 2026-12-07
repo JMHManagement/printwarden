@@ -23,8 +23,16 @@ Most of the remaining work is evidence, not features.
 
 ## 2. More printers and setups
 
-- **The AMS.** Multi-colour and multi-spool printing: AMS state, filament mapping, and relaxing the "one filament" check.
-  Needs the hardware to test. *L.*
+- **The AMS: the rest.** AMS state, slot-to-filament mapping, multi-colour starts, per-slot spools and the dashboard panel
+  are built for the P1S and tested against fakes and hand-built test files (see [status](docs/status.md)). What remains:
+  - **A real multi-colour slice** from Bambu Studio through the checks (the test files are hand-built, not sliced). *S.*
+  - **Hardware proof** on a P1S with an AMS: that the `ams_mapping` the printer is sent is the one it expects, that
+    setting a slot's filament sticks, and the flush-temperature rule against a real multi-colour print. *Needs a P1S with an AMS.*
+  - **AMS Lite on the A1.** The A1 row still has no AMS; it needs its own state shape and mapping. *M, needs the hardware.*
+  - **Mixing the external spool with AMS slots** in one print: refused today, with a message. *S once proven.*
+  - **Multi-colour slicing.** `slice_model` and `print_from_link` still slice one filament; a multi-colour file has to be
+    sliced in Bambu Studio and put on the printer. *M.*
+  - **AMS load, unload and drying commands.** Not offered. *S to M.*
 - **Other Bambu models** (A1 mini, P1P, X1). Same LAN protocol; each one is a new row in the model table (`printers.py`) read
   from Bambu's own files, plus a tester. The checks are model-specific on purpose. *M each.*
 - **Several printers in one dashboard.** Today it is one printer per PrintWarden. *L.*

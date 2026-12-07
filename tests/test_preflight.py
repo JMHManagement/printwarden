@@ -344,3 +344,350 @@ def test_scan_reads_the_setpoint_when_printing_starts():
 def test_scan_reads_setpoints_however_they_are_written(line, nozzle, bed):
     g = preflight.scan(plate_gcode(a1_start(220) + line).splitlines(keepends=True))
     assert (g.first_layer, g.bed_first_layer) == (nozzle, bed)
+
+
+# ---------- a P1S with an AMS: several filaments on one plate ----------
+# The files are tests/fixtures/p1s_ams_pla_pla.json and p1s_ams_pla_petg.json: HAND-BUILT from Bambu Studio's installed
+# templates (the real P1S start G-code and first layer, the P1S change_filament_gcode template rendered with plausible
+# values), NOT sliced: Bambu Studio is never run for them (it crashed a PC slicing a two-filament plate once).
+import copy
+from pathlib import Path
+
+from printer_control import ams
+from printer_control.printers import P1S
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def fixture(name: str, edit=None, info=None, **settings) -> bytes:
+    """A .gcode.3mf made from fixtures/<name>.json. `edit(gcode)` rewrites the G-code; keywords replace project settings."""
+    data = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+    gcode = edit(data["gcode"]) if edit else data["gcode"]
+    project = {**data["project_settings"], **settings}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        put(z, "Metadata/project_settings.config", json.dumps({k: v for k, v in project.items() if v is not None}))
+        put(z, "Metadata/slice_info.config", data["slice_info"] if info is None else info(data["slice_info"]))
+        put(z, "Metadata/plate_1.gcode", gcode)
+    return buf.getvalue()
+
+
+def ams_printer(external: tuple | None = None) -> dict:
+    """A P1S with an AMS holding A1 PLA red, A2 PLA white, A3 PETG green (4th slot empty), as in fixtures/p1s_ams_pushall.json."""
+    report = json.loads((FIXTURES / "p1s_ams_pushall.json").read_text(encoding="utf-8"))
+    state = copy.deepcopy({k: v for k, v in report.items() if not k.startswith("_")})
+    if external:
+        state["vt_tray"] = {"id": "254", "tray_type": external[0], "tray_color": external[1] + "FF"}
+    return state
+
+
+def p1s_plan(tmp_path, data: bytes, state: dict | None = None, slots=None):
+    path = tmp_path / "job.gcode.3mf"
+    path.write_bytes(data)
+    problems, chosen = preflight.plan(path, ams_printer() if state is None else state, model=P1S, slots=slots)
+    return " ".join(problems), chosen
+
+
+def same_bed(gcode: str) -> str:
+    return gcode.replace("S55", "S65")
+
+
+COMPATIBLE_BED = dict(textured_plate_temp=["65", "65"], textured_plate_temp_initial_layer=["65", "65"])
+
+
+def test_the_two_colour_pla_plate_passes_and_each_filament_gets_its_slot(tmp_path):
+    why, chosen = p1s_plan(tmp_path, fixture("p1s_ams_pla_pla"))
+    assert why == "" and chosen.ok and chosen.use_ams
+    assert chosen.slots == ["A1", "A2"] and chosen.ams_mapping == [0, 1]
+    assert [f.color for f, _ in chosen.assignments] == ["#FF0000", "#FFFFFF"]
+
+
+def test_the_flush_at_240_is_allowed_for_pla_although_it_prints_at_230_at_most(tmp_path):
+    data = json.loads((FIXTURES / "p1s_ams_pla_pla.json").read_text(encoding="utf-8"))
+    assert "M109 S240" in data["gcode"] and "; FLUSH_START" in data["gcode"]
+    assert preflight.scan(data["gcode"].splitlines(keepends=True), P1S).flush == [240.0, 220.0]
+    assert p1s_plan(tmp_path, fixture("p1s_ams_pla_pla"))[0] == ""
+
+
+def test_a_flush_hotter_than_bambus_own_is_refused(tmp_path):
+    why, chosen = p1s_plan(tmp_path, fixture("p1s_ams_pla_pla", lambda g: g.replace("M109 S240", "M109 S265")))
+    assert "flushes the nozzle at 265 °C" in why and "PLA flush at 190-240 °C at most" in why
+    assert chosen.ok                       # the slots are fine; the file is what is wrong
+
+
+def test_a_flush_below_what_the_filaments_print_at_is_refused(tmp_path):
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_pla", lambda g: g.replace("M109 S240", "M109 S150")))
+    assert "flushes the nozzle at 150 °C" in why
+
+
+def test_the_same_temperature_outside_a_flush_is_not_a_flush(tmp_path):
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_pla", lambda g: g.replace("M104 S220\n; CHANGE_LAYER\n; Z_HEIGHT: 0.8", "M104 S240\n; CHANGE_LAYER\n; Z_HEIGHT: 0.8").replace("G1 X10 Y10 E.5\nM104 S220", "G1 X10 Y10 E.5\nM104 S240")))
+    assert "prints PLA at 240 °C (its G-code, later in the print); PLA needs 190-230 °C" in why
+
+
+def test_pla_and_petg_are_refused_for_the_bed(tmp_path):
+    why, chosen = p1s_plan(tmp_path, fixture("p1s_ams_pla_petg"))
+    assert "different beds" in why and "Filament 1 (PLA #FF0000) wants the bed at 55 °C" in why
+    assert "heats the bed to 55 °C" in why and "PLA and PETG together need 60-70 °C" in why
+    assert chosen.ok and chosen.slots == ["A1", "A3"]
+
+
+def test_pla_and_petg_on_a_bed_that_suits_both_pass_with_the_hotter_petg_flush(tmp_path):
+    data = fixture("p1s_ams_pla_petg", same_bed, **COMPATIBLE_BED)
+    why, chosen = p1s_plan(tmp_path, data)
+    assert why == "" and chosen.slots == ["A1", "A3"] and chosen.ams_mapping == [0, 2]
+    assert preflight.scan(json.loads((FIXTURES / "p1s_ams_pla_petg.json").read_text(encoding="utf-8"))["gcode"].splitlines(True), P1S).flush == [260.0, 255.0]
+
+
+def test_a_flush_above_petgs_260_is_refused_even_for_pla_and_petg(tmp_path):
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_petg", lambda g: same_bed(g).replace("M109 S260", "M109 S285"), **COMPATIBLE_BED))
+    assert "flushes the nozzle at 285 °C" in why and "PLA and PETG flush at 190-260 °C at most" in why
+
+
+def test_pla_and_petg_with_no_common_bed_say_so(tmp_path, monkeypatch):
+    monkeypatch.setitem(preflight.BED_RANGES, "PETG", (75, 90))
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_petg"))
+    assert "PLA and PETG need different beds" in why and "no bed temperature suits both" in why
+
+
+def test_each_filament_is_checked_against_its_own_type_not_the_others(tmp_path):
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_petg", lambda g: same_bed(g), **COMPATIBLE_BED,
+                                        nozzle_temperature=["255", "255"], nozzle_temperature_initial_layer=["220", "255"]))
+    assert "Filament 1 (PLA #FF0000) prints PLA at 255 °C (its settings (nozzle_temperature)); PLA needs 190-230 °C" in why
+    assert "Filament 2" not in why
+
+
+def test_a_nozzle_temperature_no_used_type_prints_at_is_refused(tmp_path):
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_petg", lambda g: same_bed(g).replace("G1 X10 Y10 E.5\nM104 S255", "G1 X10 Y10 E.5\nM104 S285"), **COMPATIBLE_BED))
+    assert "prints PETG at 285 °C (its G-code, later in the print); PETG needs 230-270 °C" in why
+
+
+def test_a_type_with_no_known_range_is_refused_in_a_multi_filament_plate(tmp_path):
+    state = ams_printer()
+    state["ams"]["ams"][0]["tray"][3] = {"id": "3", "tray_type": "ABS", "tray_color": "000000FF"}
+    state["ams"]["tray_exist_bits"] = "f"
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_pla", filament_type=["PLA", "ABS"]), state)
+    assert "ABS" in why and "NOZZLE_RANGES" in why and "BED_RANGES" in why
+
+
+def test_the_g_codes_bed_must_be_one_the_settings_give(tmp_path):
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_pla", lambda g: g.replace("S55", "S60")))
+    assert "holds the bed at 60 °C" in why and "55 °C" in why
+
+
+def test_a_bed_change_while_printing_must_stay_in_the_shared_range(tmp_path):
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_pla", lambda g: g.replace("G1 X10 Y10 E.5\nM104 S220", "M140 S40\nG1 X10 Y10 E.5\nM104 S220")))
+    assert "heats the bed to 40 °C (its G-code, later in the print)" in why
+
+
+def test_a_slot_the_owner_names_is_used_and_a_wrong_one_is_refused(tmp_path):
+    why, chosen = p1s_plan(tmp_path, fixture("p1s_ams_pla_pla"), slots=["A2", "A1"])
+    assert why == "" and chosen.slots == ["A2", "A1"] and chosen.ams_mapping == [1, 0]
+    why, chosen = p1s_plan(tmp_path, fixture("p1s_ams_pla_pla"), slots=["A1", "A3"])
+    assert "A3 holds PETG" in why and not chosen.ok
+    assert "A4 is empty" in p1s_plan(tmp_path, fixture("p1s_ams_pla_pla"), slots=["A1", "A4"])[0]
+
+
+def test_an_unclear_choice_is_refused_with_the_candidates_through_check(tmp_path):
+    state = ams_printer()
+    state["ams"]["ams"][0]["tray"][0]["tray_color"] = "0000FFFF"        # no slot is red or white any more
+    state["ams"]["ams"][0]["tray"][1]["tray_color"] = "000000FF"
+    why, chosen = p1s_plan(tmp_path, fixture("p1s_ams_pla_pla"), state)
+    assert "A1, A2" in why and "slots" in why and not chosen.ok and chosen.candidates == {0: ["A1", "A2"], 1: ["A1", "A2"]}
+    path = tmp_path / "job.gcode.3mf"
+    assert preflight.check(path, state, model=P1S) == preflight.plan(path, state, model=P1S)[0]
+
+
+def test_a_single_filament_plate_can_print_from_an_ams_slot(tmp_path):
+    state = ams_printer()
+    why, chosen = p1s_plan(tmp_path, p1s_one_filament("PETG", 255, 70), state)
+    assert why == "" and chosen.use_ams and chosen.slots == ["A3"] and chosen.ams_mapping == [2]
+
+
+def p1s_one_filament(kind="PLA", c=220, bed=55, color="#FFFFFF") -> bytes:
+    start = (FIXTURES / "p1s_studio_0209_plate.gcode").read_text(encoding="utf-8")
+    start = start[:start.index("; CHANGE_LAYER")]
+    layers = "; CHANGE_LAYER\n; Z_HEIGHT: 0.2\nG1 X10 Y10 E.5\n; CHANGE_LAYER\n; Z_HEIGHT: 0.4\nG1 X10 Y10 E.5\n; MACHINE_END_GCODE_START\n"
+    gcode = start.replace("S55", f"S{bed}").replace("S220", f"S{c}") + layers + "; EXECUTABLE_BLOCK_END\n"
+    return sliced(kind, c, start="", gcode=gcode, info=slice_info(kind, model_id="C12").replace("#FFFFFF", color), printer_model="Bambu Lab P1S",
+                  machine_start_gcode=";===== machine: P1S-0.4 ========================\n", bed=bed)
+
+
+def test_a_single_filament_plate_takes_the_external_spool_only_by_exact_colour_or_when_it_alone_fits(tmp_path):
+    green_petg = p1s_one_filament("PETG", 255, 70, "#00AE42")
+    assert p1s_plan(tmp_path, green_petg, ams_printer(("PETG", "00AE42")))[1].slots == ["A3"]      # the AMS slot comes first
+    assert p1s_plan(tmp_path, green_petg, ams_printer(("PETG", "0000FF")))[1].candidates == {0: ["A3", "Ext"]}
+    why, chosen = p1s_plan(tmp_path, p1s_one_filament("PLA", 220, 55, "#00FF00"), ams_printer(("PLA", "FF00FF")))
+    assert "A1, A2, Ext" in why and not chosen.ok                              # nothing matches the colour: ask
+    why, chosen = p1s_plan(tmp_path, p1s_one_filament("PLA", 220, 55, "#00FF00"), ams_printer(("PLA", "FF00FF")), slots=["Ext"])
+    assert why == "" and chosen.use_ams is False and chosen.ams_mapping == "" and chosen.slots == ["Ext"]
+    only = ams_printer(("ABS", "111111"))
+    assert p1s_plan(tmp_path, p1s_one_filament("ABS", 250, 90, "#111111"), only)[1].slots == ["Ext"]
+
+
+def test_a_p1s_that_reports_no_ams_keeps_todays_checks_and_words(tmp_path):
+    state = ams_printer()
+    del state["ams"]
+    two, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_pla"), state)
+    assert two == "It prints with 2 filaments, but only the one on the external spool is used (an AMS isn't supported)."
+    one, chosen = p1s_plan(tmp_path, p1s_one_filament(), {**state, "vt_tray": {"id": "254", "tray_type": "PETG", "tray_color": "00AE42FF"}})
+    assert one == "It was sliced for PLA, but the external spool is set to PETG."
+    assert chosen.use_ams is False and chosen.ams_mapping == "" and not chosen.ok
+    ok, chosen = p1s_plan(tmp_path, p1s_one_filament(), {**state, "vt_tray": {"id": "254", "tray_type": "PLA", "tray_color": "00AE42FF"}})
+    assert ok == "" and chosen.use_ams is False and chosen.slots == ["Ext"] and chosen.ams_mapping == ""
+
+
+def test_ams_slots_are_refused_when_the_printer_has_no_ams(tmp_path):
+    state = ams_printer(("PLA", "FF00FF"))
+    del state["ams"]
+    why, _ = p1s_plan(tmp_path, p1s_one_filament(), state, slots=["A1"])
+    assert "isn't reporting an AMS" in why
+    assert p1s_plan(tmp_path, p1s_one_filament(), state, slots=["Ext"])[0] == ""
+    a1 = tmp_path / "a1.gcode.3mf"
+    a1.write_bytes(sliced())
+    assert "no AMS" in " ".join(preflight.check(a1, printer(), model=A1, slots=["B2"]))
+    assert preflight.check(a1, printer(), model=A1, slots=["Ext"]) == []
+
+
+def test_an_a1_check_returns_no_plan_for_a_file_it_cannot_read_and_one_for_a_good_file(tmp_path):
+    path = tmp_path / "x.gcode.3mf"
+    path.write_bytes(b"nope")
+    assert preflight.plan(path, printer(), model=A1) == (["It isn't a sliced 3MF file (not a zip)."], None)
+    path.write_bytes(sliced())
+    problems, chosen = preflight.plan(path, printer(), model=A1)
+    assert problems == [] and chosen.slots == ["Ext"] and chosen.use_ams is False and chosen.ams_mapping == ""
+
+
+@pytest.mark.skipif(not Path("C:/Program Files/Bambu Studio/resources/profiles/BBL/machine").is_dir(), reason="Bambu Studio isn't installed here")
+def test_the_flush_limits_agree_with_bambu_studios_own_files():
+    """Reads Studio's JSON files only (Studio is not run): the P1S change_filament template, and the generic filament
+    profiles' nozzle_temperature_range_high that flush_temperatures falls back to."""
+    from printer_control import slicer
+    root = Path("C:/Program Files/Bambu Studio/resources/profiles/BBL")
+    template = json.loads((root / "machine" / "Bambu Lab P1S 0.4 nozzle template change_filament_gcode.json").read_text(encoding="utf-8"))["change_filament_gcode"]
+    assert 'filament_type[next_extruder] == "PETG"}\nM109 S260' in template and "; FLUSH_START" in template
+    for kind in ("PLA", "TPU"):
+        profile = slicer.flatten("filament", slicer.filament_profile(f"Generic {kind}", 0.4, P1S), slicer.load_profile)
+        assert int(profile["nozzle_temperature_range_high"][0]) == preflight.FLUSH_RANGES[kind][1]
+        assert profile["filament_flush_temp"] == ["0"]          # 0: the range's high is used
+    for kind, (low, high) in preflight.FLUSH_RANGES.items():
+        assert low == preflight.NOZZLE_RANGES[kind][0] and high >= preflight.NOZZLE_RANGES[kind][0]
+
+
+# ---------- the review's findings ----------
+import re
+
+
+def after_first_layer(g: str, edit) -> str:
+    head, sep, tail = g.partition("; CHANGE_LAYER")
+    return head + sep + edit(tail)
+
+
+def replace_last(g: str, old: str, new: str) -> str:
+    head, _, tail = g.rpartition(old)
+    return head + new + tail
+
+
+def test_a_filament_is_judged_at_its_own_temperature_not_the_union_of_the_used_types(tmp_path):
+    """PLA+PETG on a bed that suits both, with every printing set point at 205 °C: PETG would print at PLA's temperature."""
+    cold = lambda g: after_first_layer(same_bed(g), lambda t: re.sub(r"M104 S\d+", "M104 S205", t))
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_petg", cold, **COMPATIBLE_BED))
+    assert "Filament 2 (PETG #00AE42) prints PETG at 205 °C (its G-code, later in the print); PETG needs 230-270 °C" in why
+    assert "Filament 1" not in why                       # the PLA part of the plate is at 205 too, and fine for PLA
+
+
+def test_the_first_layer_is_judged_against_the_filament_the_start_selects(tmp_path):
+    hot = lambda g: replace_last(same_bed(g).replace("M109 S220", "M109 S255"), "M109 S255", "M109 S255")
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_petg", lambda g: same_bed(g).replace("M109 S220\n    G1 X54", "M109 S220\n    G1 X54").replace("M109 S220", "M109 S255"), **COMPATIBLE_BED))
+    assert "prints PLA at 255 °C (its G-code, when the first layer starts); PLA needs 190-230 °C" in why
+
+
+def test_set_points_before_any_tool_select_belong_to_the_plates_first_filament(tmp_path):
+    no_select = lambda g: same_bed(g).replace("    T0\n", "")
+    assert p1s_plan(tmp_path, fixture("p1s_ams_pla_petg", no_select, **COMPATIBLE_BED))[0] == ""
+    hot = lambda g: no_select(g).replace("M109 S220", "M109 S255")
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_petg", hot, **COMPATIBLE_BED))
+    assert "Filament 1 (PLA #FF0000) prints PLA at 255 °C" in why
+
+
+def test_special_tool_numbers_are_not_filaments():
+    lines = ["; CHANGE_LAYER\n", "T1000\n", "T255\n", "M104 S205\n", "T1\n", "M104 S255\n"]
+    g = preflight.scan(["M104 S220\n"] + lines, P1S)
+    assert [(i, c) for i, c, _ in g.printing_by] == [(None, 205.0), (1, 255.0)]
+
+
+def test_a_set_point_before_the_tool_select_belongs_to_the_old_filament(tmp_path):
+    g = preflight.scan(json.loads((FIXTURES / "p1s_ams_pla_petg.json").read_text(encoding="utf-8"))["gcode"].splitlines(True), P1S)
+    assert g.first_filament == 0
+    assert [(i, c, w) for i, c, w in g.printing_by if w == "later"] == [(0, 220.0, "later"), (1, 255.0, "later")]
+
+
+def test_the_temperature_a_flush_ends_on_is_a_printing_temperature(tmp_path):
+    warm = lambda g: replace_last(g, "M109 S220", "M109 S240")
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_pla", warm))
+    assert "prints PLA at 240 °C (its G-code, after a filament change); PLA needs 190-230 °C" in why
+    assert p1s_plan(tmp_path, fixture("p1s_ams_pla_pla"))[0] == ""          # the hotter flush before it is still allowed
+
+
+def test_a_flush_that_never_ends_is_refused(tmp_path):
+    open_flush = lambda g: g.replace("; FLUSH_END\n", "")
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_pla", open_flush))
+    assert "still open" in why
+    cut_short = lambda g: g[:g.index("; MACHINE_END_GCODE_START")].rsplit("; FLUSH_END", 1)[0] + "; MACHINE_END_GCODE_START\n"
+    assert "still open" in p1s_plan(tmp_path, fixture("p1s_ams_pla_pla", cut_short))[0]
+
+
+def test_a_file_whose_two_type_lists_disagree_is_refused(tmp_path):
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_pla", filament_type=["PLA", "PETG"]))
+    assert "Filament 2" in why and "PLA in slice_info.config" in why and "PETG in project_settings.config" in why
+    assert p1s_plan(tmp_path, fixture("p1s_ams_pla_pla", filament_type=["pla", "Pla"]))[0] == ""
+    single = p1s_plan(tmp_path, p1s_one_filament("PETG", 255, 70, "#00AE42"), None)[0]
+    assert single == ""
+    odd = fixture("p1s_ams_pla_pla", info=lambda x: x.replace('type="PLA" color="#FFFFFF"', 'type="TPU" color="#FFFFFF"'))
+    assert "slice_info.config" in p1s_plan(tmp_path, odd)[0]
+
+
+def test_a_type_with_ranges_but_no_flush_range_is_refused_for_several_filaments(tmp_path, monkeypatch):
+    monkeypatch.setitem(preflight.NOZZLE_RANGES, "ABS", (240, 270))
+    monkeypatch.setitem(preflight.BED_RANGES, "ABS", (45, 70))
+    state = ams_printer()
+    state["ams"]["ams"][0]["tray"][3] = {"id": "3", "tray_type": "ABS", "tray_color": "000000FF"}
+    state["ams"]["tray_exist_bits"] = "f"
+    data = fixture("p1s_ams_pla_pla", filament_type=["PLA", "ABS"],
+                   info=lambda x: x.replace('type="PLA" color="#FFFFFF"', 'type="ABS" color="#FFFFFF"'))
+    why, _ = p1s_plan(tmp_path, data, state)                  # no ValueError
+    assert "ABS" in why and "FLUSH_RANGES" in why
+
+
+def test_the_plans_filaments_and_colours_are_the_same_for_the_page_and_the_start(tmp_path):
+    """slice_info with no colours: the project settings' filament_colour fills them in, for both."""
+    bare = lambda x: re.sub(r' color="[^"]*"', "", x)
+    data = fixture("p1s_ams_pla_pla", info=bare, filament_colour=["#FFFFFF", "#FF0000"])
+    why, chosen = p1s_plan(tmp_path, data)
+    assert why == "" and chosen.slots == ["A2", "A1"] and [f.color for f in chosen.filaments] == ["#FFFFFF", "#FF0000"]
+    path = tmp_path / "x.gcode.3mf"
+    path.write_bytes(data)
+    filaments, count = preflight.plate_filaments(path, 1)
+    assert [f.color for f in filaments] == ["#FFFFFF", "#FF0000"] and count == 2
+
+
+def test_slots_are_refused_when_a_printer_without_an_ams_cant_tell_the_filaments(tmp_path):
+    state = ams_printer(("PLA", "FF00FF"))
+    del state["ams"]
+    two = fixture("p1s_ams_pla_pla", info=lambda x: re.sub(r"<filament [^>]*/>\s*", "", x))
+    why, _ = p1s_plan(tmp_path, two, state, slots=["Ext"])
+    assert "doesn't say which filament" in why
+    one = fixture("p1s_ams_pla_pla", info=lambda x: re.sub(r"<filament [^>]*/>\s*", "", x), filament_type=["PLA"], filament_colour=["#FF0000"])
+    assert "isn't reporting an AMS" in p1s_plan(tmp_path, one, state, slots=["A1"])[0]
+
+
+def test_a_flush_end_temperature_is_checked_even_if_a_later_set_point_cools_it_back_down(tmp_path):
+    """The last flush leaves PLA at 240 and the layer prints at that; M104 S220 only comes just before the next layer."""
+    def late_cooling(g):
+        i = g.index("; FLUSH_START")
+        head, tail = g[:i], g[i:]
+        tail = tail.replace("M109 S220", "M109 S240")
+        j = tail.index("; CHANGE_LAYER")
+        return head + tail[:j] + "M104 S220\n" + tail[j:]
+    why, _ = p1s_plan(tmp_path, fixture("p1s_ams_pla_pla", late_cooling))
+    assert "prints PLA at 240 °C (its G-code, after a filament change); PLA needs 190-230 °C" in why

@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.0 (2026-12-06)
+
+**AMS (P1S)**
+- The dashboard's Printer page shows each AMS unit and slot: colour, type, name, how much is left (or "?"), humidity, which
+  slot is feeding the printer, and the external spool. Nothing changes for a printer with no AMS.
+- A print can be started from AMS slots, with one or several colours. `start_print` and the dashboard's start dialog pick a
+  slot for each filament by type and exact colour, say which slot feeds which filament, and ask you to choose when it is
+  not clear. Mixing the external spool with AMS slots, a missing or wrong-type slot, and a bed the used types cannot share
+  are refused with the reason. The A1 and a P1S without an AMS are unchanged (same start command, same checks).
+- Temperature checks understand a multi-filament file: each filament against its own type, flush-block temperatures against
+  their own table, and bed temperatures against what the used types share.
+- Spools can be recorded in a slot ("A1" to "D4", or "Ext"), set on a slot from the dashboard or with
+  `set_spool_on_printer` / `add_spool` (`slot`), and a job's grams are deducted from the spool in each slot that fed it.
+  Costs use each spool's own price.
+- **Not yet tried on a P1S with an AMS**: built against fakes and hand-built test files, not a real multi-colour slice. See [status](docs/status.md).
+
+**Slicer**
+- The slicer is stopped if it uses more than `slicer_memory_gb` on Windows. The default is `auto`: half this computer's memory (8 GB if that can't be read); a number sets it exactly and `0` turns the cap off.
+
 ## 1.0.0 (2026-12-06)
 
 The first public release.

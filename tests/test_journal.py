@@ -450,3 +450,66 @@ def test_a_missing_or_stuck_encoder_means_no_video_not_a_crash(book, boom):
     def broken(cmd, **kw):
         raise boom
     assert j.timelapse(job_id, run=broken) is None
+
+
+# ---------- a multi-filament slice (AMS) ----------
+
+TWO_FILAMENTS = ('<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="3600"/>'
+                 '<metadata key="weight" value="31.40"/>'
+                 '<filament id="1" tray_info_idx="GFA00" type="PLA" color="#FF0000" used_m="6.1" used_g="20.40"/>'
+                 '<filament id="3" tray_info_idx="GFG00" type="PETG" color="#FFFFFF" used_m="3.5" used_g="11.00"/>'
+                 '</plate></config>')
+
+
+def test_slice_facts_lists_each_filament_of_a_multi_filament_slice(tmp_path):
+    f = tmp_path / "duo.3mf"
+    with zipfile.ZipFile(f, "w") as z:
+        put(z, "Metadata/slice_info.config", TWO_FILAMENTS)
+    facts = slice_facts(f)
+    assert facts["grams"] == 31.4 and facts["seconds"] == 3600 and facts["material"] == "PLA"    # the old keys
+    assert facts["filaments"] == [{"index": 0, "type": "PLA", "color": "#FF0000", "grams": 20.4},
+                                  {"index": 2, "type": "PETG", "color": "#FFFFFF", "grams": 11.0}]
+
+
+def test_slice_facts_tolerates_a_filament_missing_its_details(tmp_path):
+    f = tmp_path / "odd.3mf"
+    with zipfile.ZipFile(f, "w") as z:
+        put(z, "Metadata/slice_info.config",
+            '<config><plate><metadata key="index" value="1"/><filament id="1" type="PLA" used_g="5"/>'
+            '<filament type="PETG"/></plate></config>')
+    assert slice_facts(f)["filaments"] == [{"index": 0, "type": "PLA", "color": None, "grams": 5.0},
+                                           {"index": 1, "type": "PETG", "color": None, "grams": None}]
+
+
+def test_a_job_keeps_the_per_filament_grams_for_the_library(book):
+    j, state, clock, feed, _, tmp = book
+    three_mf(tmp / "sliced" / "bracket.gcode.3mf")
+    with zipfile.ZipFile(tmp / "sliced" / "bracket.gcode.3mf", "a") as z:
+        put(z, "Metadata/slice_info.config", TWO_FILAMENTS)
+    run(state, gcode_state="RUNNING")
+    j.tick()
+    job = j.history()["jobs"][0]
+    assert job["grams"] == 31.4 and [f["grams"] for f in job["filaments"]] == [20.4, 11.0]
+    assert j.job(job["id"])["filaments"][1]["type"] == "PETG"
+
+
+def test_a_single_filament_job_has_no_filaments_key_so_its_record_is_unchanged(book):
+    j, state, clock, feed, _, tmp = book
+    three_mf(tmp / "sliced" / "bracket.gcode.3mf")
+    with zipfile.ZipFile(tmp / "sliced" / "bracket.gcode.3mf", "a") as z:
+        put(z, "Metadata/slice_info.config", '<config><plate><metadata key="index" value="1"/>'
+            '<metadata key="weight" value="20.90"/><filament id="1" type="PETG" used_g="20.90"/></plate></config>')
+    run(state, gcode_state="RUNNING")
+    j.tick()
+    job = j.history()["jobs"][0]
+    assert job["grams"] == 20.9 and "filaments" not in job
+
+
+def test_filaments_are_listed_in_filament_index_order_whatever_the_file_says(tmp_path):
+    f = tmp_path / "shuffled.3mf"
+    with zipfile.ZipFile(f, "w") as z:
+        put(z, "Metadata/slice_info.config",
+            '<config><plate><metadata key="index" value="1"/>'
+            '<filament id="3" type="PETG" color="#FFFFFF" used_g="11.00"/>'
+            '<filament id="1" type="PLA" color="#FF0000" used_g="20.40"/></plate></config>')
+    assert [(x["index"], x["type"]) for x in slice_facts(f)["filaments"]] == [(0, "PLA"), (2, "PETG")]

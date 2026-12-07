@@ -34,7 +34,7 @@ and the program cannot see whether that mode is on.
   or C12; a renamed copy of the profile is fine; the A1 mini and the P1P aren't) and the nozzle the printer
   reports, names its build plate, runs Bambu's start G-code for that model (the `;===== machine: A1 ===`
   line, or `;===== machine: P1S-0.4 ===` for the P1S, in the settings and in the G-code; the A1 mini's and the
-  P1P's don't count, and neither model's file passes on the other), prints one filament of the type set for the external spool, and holds sane
+  P1P's don't count, and neither model's file passes on the other), prints one filament of the type set for the external spool (or, on a P1S with an AMS, the filaments matched to AMS slots: see [The AMS](#the-ams)), and holds sane
   temperatures for it (nozzle / bed): PLA 190-230 / 45-70 °C, PETG 230-270 / 60-90 °C, TPU
   200-240 / 25-55 °C. Any other type is refused, with a note to add its ranges (`NOZZLE_RANGES`,
   `BED_RANGES` in `preflight.py`). The 45 °C PLA minimum rules out PLA on the Cool Plate and
@@ -83,7 +83,7 @@ and the program cannot see whether that mode is on.
 - Status is never served stale: if the printer can't be reached, the tool says so. It has
   `finished` and `failed` flags (a print someone stopped also ends as FAILED; `print_error` says
   what went wrong, if anything) and `filament`: the type and colour set for the external spool
-  (jobs are always sent with `use_ams` false and nothing mapped, so they print from the external spool, with or without an AMS on the printer; an AMS is not supported, and a file that prints with more than one filament is refused).
+  (a job that uses the external spool is sent with `use_ams` false and nothing mapped, so it prints from the external spool, with or without an AMS on the printer; a P1S with an AMS can also start from AMS slots, see [The AMS](#the-ams)). Status also lists each AMS slot the printer reports, and which one is feeding.
 - The printer reports only what changed. A new job (the printer entering PREPARE, or another
   `subtask_name`; not `gcode_file`, which changes within a job and reads "" after a failed print)
   clears the last job's progress, and the next status read asks the printer for a full report,
@@ -92,5 +92,43 @@ and the program cannot see whether that mode is on.
   a print stays in the status until the next job is being prepared. A report that can't be read
   is logged and skipped (in the service log), so it can't stop the status.
 
+## The AMS
+
+A P1S with an AMS can print from its slots. The A1 (an A1 with an AMS Lite shows no AMS and prints from the external spool: AMS Lite is not supported yet) and a P1S that reports no AMS are
+unchanged: they print from the external spool, send `use_ams` false with nothing mapped, give today's messages, and
+refuse a file that uses more than one filament. Slots are named as the printer's screen names them: **A1 to D4** (unit
+letter, slot number) and **Ext** for the external spool. The rules are in `ams.py` (pure, tested without a printer) and
+`preflight.py`:
+
+- **Matching.** Each filament the plate uses needs a non-empty slot of the same **type** (case does not matter). If you
+  give `slots` (one label per filament, in filament order) each must be a slot the printer reports, non-empty and of that
+  type. Without `slots`, an exact **colour** match wins (the first in A1 to D4 order, then Ext: identical spools are
+  interchangeable). Otherwise, if exactly one slot has the type it is used and the colour difference is said in a note. If
+  several do, the start is **refused** and lists the candidates so you can name the slots. If none has the type it is
+  refused ("no PETG is loaded in the AMS...").
+- **What is refused.** Two filaments that differ in type or colour landing on one slot; a slot that is empty or of
+  another type; any AMS slot on a printer with no AMS; **mixing the external spool with AMS slots** in one print (the
+  external spool is accepted only as the single filament of a one-filament plate); a filament type with no safe
+  temperature ranges in `NOZZLE_RANGES` / `BED_RANGES`; and a start while a print runs, as before. A slot with less than
+  10 % left is a **note**, not a refusal, and so is a colour that differs from the file's.
+- **Temperatures.** Each filament's own settings are checked against its own type. The G-code's nozzle set points are
+  checked against the union of the used types' ranges, except inside Bambu's **flush blocks** (`; FLUSH_START` to
+  `; FLUSH_END`), where the printer deliberately heats to the highest temperature of the filaments involved to purge the
+  old colour; those are checked against `FLUSH_RANGES` instead: **PLA 190-240, PETG 230-260, TPU 200-250 °C**. The highs
+  are the `nozzle_temperature_range_high` of Bambu's own filament profiles; the P1S's change-filament template hard-codes
+  PETG at 260. Every other nozzle set point is checked against the union of the used types' `NOZZLE_RANGES`.
+  **Every bed set point** must sit in the overlap of the used types' `BED_RANGES`, so a plate whose filaments share no bed
+  temperature is refused. For PLA with PETG the overlap is 60-70 °C, but Studio's default `bed_temperature_formula` heats the
+  bed for the *first* filament only (55 °C for PLA), which is outside it, so a PLA-plus-PETG plate sliced with the defaults
+  is refused. Slice it with a bed temperature inside the overlap, or print the two types separately.
+- **The mapping sent.** `start_print` sends `use_ams` true and `ams_mapping`, the list Bambu Studio builds (its
+  `get_ams_mapping_result`): one entry per project filament, `unit * 4 + slot` (so A1 is 0, B1 is 4, D4 is 15), and -1 for a
+  filament the plate doesn't use. `ams_mapping2`, a list of `{ams_id, slot_id}` pairs, is sent alongside it, as Studio
+  does. A P1S on firmware 01.08 is not known to need it, and a printer ignores keys it doesn't know. The mapping is built
+  from the slots above, never from what the printer last had selected. It has not been confirmed on a real printer.
+- **Spools.** A job's grams are deducted from the spool recorded in each slot that fed it (see the spools notes in the [dashboard](dashboard.md#overview)).
+
+Built and tested against fakes and hand-built multi-filament test files only (see [status](status.md)): **no real
+multi-colour slice has been tested, and nothing has been tried on a P1S with an AMS.**
 
 [Back to the README](../README.md) · [All documentation](../README.md#documentation)

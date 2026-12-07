@@ -14,13 +14,13 @@ import time
 import zlib
 from pathlib import Path
 
-from . import filament as spools, hms, makerworld as mw, meshedit, models, preflight, printers, slicer, watcher
+from . import ams, filament as spools, hms, makerworld as mw, meshedit, models, preflight, printers, slicer, watcher
 from .journal import plate_png
 from . import state as st
 from .bambu import NoAnswer, PrinterError, authorization_help
 
 INSTRUCTIONS = (
-    "Controls the owner's Bambu Lab printer at home (an A1 or a P1S; printer_status says which). It prints from one external spool: an AMS, if fitted, is not used. "
+    "Controls the owner's Bambu Lab printer at home (an A1 or a P1S; printer_status says which). A P1S may have an AMS (printer_status lists its slots A1 to D4, what each holds and which one is feeding); an A1 prints from its external spool only. "
     "How's it going / what's it doing: printer_status, plus camera_snapshot to see the part. "
     "Is the bed clear: check_bed. What happened before: print_history. Anything seems broken: system_health. "
     "Filament, queue, maintenance: queue_and_supplies. A photo of a spool's label: read it, confirm in one short message, then add_spool (set_printer only when it goes on now and nothing is printing); set_spool_on_printer for one already in the records. How well the failure watcher is doing: watcher_status. "
@@ -54,8 +54,13 @@ INSTRUCTIONS = (
     "infill, walls and brim for the part's shape and use, and tell the owner what you chose, the time and the "
     "filament; then send_to_printer, check_bed, start_print. A model you designed yourself in your own sandbox goes "
     "up with upload_model instead of fetch_model, then the same slice, send, check_bed and start steps. printer_status says which filament is set for "
-    "the external spool and start_print refuses a file sliced for another. If none is set, ask what is "
+    "the external spool and for each AMS slot, and start_print refuses a file sliced for a filament the printer doesn't hold. If none is set, ask what is "
     "loaded and to set it on the printer: slicing for the wrong material ruins the print. "
+    "AMS SLOTS. A file with several filaments needs an AMS. start_print pairs each filament with a slot by itself only when it can't be wrong "
+    "(the same type and exactly the same colour, or the only slot of that type); leave slots out then, and its answer names the pairing. "
+    "When it refuses and lists each filament's candidate slots, show the owner the list and ask which slot each filament should use, then call start_print again with slots "
+    "(one per filament, in filament order, e.g. [\"A2\", \"A1\"]); never choose between candidates yourself. The external spool is never mixed with AMS slots. "
+    "set_spool_on_printer and add_spool take slot (A1 to D4, or Ext) to say where a spool is. "
     "EDITING A MODEL. For 'remove this part / cut this off / lay it flat': list_model_parts shows each object's "
     "size and Z range (find 'the bottom slot' from those numbers), then cut_model (a plane at a height or "
     "fraction, any axis, keep the upper or lower side, capped watertight, optionally laid flat) or "
@@ -114,6 +119,61 @@ def _sentence(info: dict) -> str:
     return f"{state.capitalize()}, ready for a new print."
 
 
+def _slot_line(slot: dict) -> str:
+    """"A1: PLA #FF0000, PLA Basic, 80% left": one AMS slot for the owner (or Claude) to read."""
+    if slot["empty"]:
+        line = f"{slot['slot']}: empty"
+    elif not slot["type"]:
+        line = f"{slot['slot']}: a spool whose type isn't set (set it on the printer's screen)"
+    else:
+        what = " ".join(x for x in (slot["type"], slot["color"]) if x)
+        left = f"{slot['remain_percent']}% left" if slot["remain_percent"] is not None else "? left"
+        line = f"{slot['slot']}: " + ", ".join(x for x in (what, slot["name"], left) if x)
+    return line + (" (feeding the printer now)" if slot["active"] else "")
+
+
+def _ams_text(ams_info: dict, external: dict | None) -> dict:
+    """The AMS as the status shows it: per unit its humidity and a line per slot, which slot is feeding, and the
+    external spool (a separate line: it is a separate spool holder, not a slot of the AMS)."""
+    units = []
+    for unit in ams_info["units"]:
+        if unit["humidity_percent"] is not None:
+            humidity = f"{unit['humidity_percent']}%"
+        elif unit["humidity_level"] is not None:
+            humidity = f"level {unit['humidity_level']} of 5 (the printer's own scale)"
+        else:
+            humidity = "unknown"
+        units.append({"unit": unit["name"], "humidity": humidity, "slots": [_slot_line(s) for s in unit["slots"]]})
+    ext = " ".join(x for x in ((external or {}).get("type"), (external or {}).get("color")) if x) or "empty"
+    return {"feeding": ams_info["active"], "units": units,
+            "external_spool": ext + (" (feeding the printer now)" if ams_info["active"] == "Ext" else "")}
+
+
+def _slot_list(slots) -> list[str] | None:
+    """The slots a caller named: a list of names, or the same as one comma-separated string (the connector may
+    hand a list over as text). None when there are none; ValueError for anything else."""
+    if slots is None:
+        return None
+    if isinstance(slots, str):
+        slots = [x for x in slots.replace(";", ",").split(",") if x.strip()]
+    if not isinstance(slots, (list, tuple)) or not all(isinstance(x, str) for x in slots):
+        raise ValueError("slots must be a list of slot names such as [\"A1\", \"A2\"].")
+    return [x.strip() for x in slots] or None
+
+
+def _mapping_text(plan) -> str:
+    """"Filament 1 PLA #FF0000 -> A2; 2 PLA #FFFFFF -> A1" (what the start used), then any notes."""
+    pairs = [f"{f.index + 1} {' '.join(x for x in (f.type, f.color) if x)} -> {slot}" for f, slot in plan.assignments]
+    return " Filament " + "; ".join(pairs) + "." + "".join(" " + n for n in plan.notes)
+
+
+def _candidates_text(plan) -> str:
+    """What to ask the owner when the pairing is unclear: each filament and the slots that could feed it."""
+    lines = [f"{f.label}: {', '.join(plan.candidates.get(f.index) or []) or 'none loaded'}" for f in plan.filaments]
+    return (" Candidates, by filament: " + "; ".join(lines) + ". Ask the owner which slot each filament should use, "
+            "then call start_print again with slots (one per filament, in filament order).")
+
+
 def _stamp(path: Path):
     """Size and modification time: enough to tell a file was sliced again since it was sent."""
     try:
@@ -135,6 +195,7 @@ def build(printer, feeds: dict | None = None, work: Path | None = None, watch=No
     pmodel = getattr(printer, "model", printers.A1)     # the printer's own model; the A1 for anything that has none
     sliced_dir = work / "sliced" if work is not None else None
     sent: dict = {}     # file name -> _stamp of the copy send_to_printer put on the SD card
+    slots_used: dict = {}   # file name -> the AMS slots its last successful start used (None: the external spool)
 
     def wait_for(done, seconds: float) -> tuple[bool, dict | None, str]:
         """Look at the printer's state until done(state) or `seconds` pass. Returns whether it
@@ -159,7 +220,7 @@ def build(printer, feeds: dict | None = None, work: Path | None = None, watch=No
             raw = printer.snapshot_state()
         except PrinterError as e:
             return f"The printer is offline or not answering: {e}"
-        info = st.summarize(raw)
+        info = st.summarize(raw, pmodel)
         problems = [t for t in [hms.describe(info["print_error_code"])]
                     + [hms.describe(c) for c in info["alerts"]] if t]
         redundant = ("printing", "finished", "failed", "print_error")      # the summary and state already say it
@@ -167,6 +228,8 @@ def build(printer, feeds: dict | None = None, work: Path | None = None, watch=No
                **{k: v for k, v in info.items() if v is not None and k not in redundant}}
         if problems:
             out["problems"] = problems
+        if info["ams"] is not None:
+            out["ams"] = _ams_text(info["ams"], info["filament"])
         return out
 
     def camera_snapshot(camera: str = "printer") -> Image:
@@ -318,10 +381,16 @@ def build(printer, feeds: dict | None = None, work: Path | None = None, watch=No
         return None
 
     def start_print(filename: str, bed_is_clear: bool, bed_leveling: bool = True,
-                    flow_calibration: bool = False, timelapse: bool = False) -> str:
+                    flow_calibration: bool = False, timelapse: bool = False, slots: list[str] | None = None) -> str:
         """Start a sliced file already on the SD card. Refused unless the printer is idle with no alerts and
-        the file matches this printer model, its nozzle and the loaded filament; the reason says which check failed. Waits
+        the file matches this printer model, its nozzle and the filament it holds; the reason says which check failed. Waits
         up to a minute and confirms the print began.
+
+        With an AMS each filament the file uses goes in an AMS slot. Leave slots out: the filaments are paired with
+        slots when that can't be wrong (the same type and exactly the same colour, or the only slot holding the type),
+        and the answer says which slot each filament uses. When it can't tell, nothing is started and the answer lists
+        each filament and its candidate slots: show the owner that list, ask which slot each filament should use, and
+        call again with slots. Don't pick between candidates yourself.
 
         Args:
             filename: Exact name from list_files, e.g. "bracket.gcode.3mf".
@@ -329,8 +398,11 @@ def build(printer, feeds: dict | None = None, work: Path | None = None, watch=No
             bed_leveling: Level the bed first. Leave on unless the owner says otherwise.
             flow_calibration: Flow calibration first (extra filament). Off unless asked.
             timelapse: The printer's own timelapse. Off unless asked.
+            slots: Only when the owner has chosen, or after a refusal that listed candidates: one slot per filament
+                in the file, in filament order, "A1" to "D4" as the printer's screen names them (e.g. ["A2", "A1"]),
+                or ["Ext"] for the external spool of a one-filament file. The external spool can't be mixed with AMS slots.
         """
-        return _start(filename, bed_is_clear, True, bed_leveling, flow_calibration, timelapse)
+        return _start(filename, bed_is_clear, True, bed_leveling, flow_calibration, timelapse, slots, record=True)
 
     def _plate_of(filename: str) -> int:
         """slice_model names a later plate's file <model>-plate<N>.gcode.3mf; its G-code is plate N."""
@@ -354,7 +426,13 @@ def build(printer, feeds: dict | None = None, work: Path | None = None, watch=No
         return reconnected, not st.job_started(state, filename) and st.can_start(state)[0]
 
     def _start(filename: str, bed_is_clear: bool, check_camera: bool, bed_leveling: bool = True,
-               flow_calibration: bool = False, timelapse: bool = False) -> str:
+               flow_calibration: bool = False, timelapse: bool = False, slots=None, record: bool = False) -> str:
+        """`record`: tell the records which slots fed the job, the slot plan only (a start from chat; the dashboard
+        does its own bookkeeping, queue included)."""
+        try:
+            slots = _slot_list(slots)
+        except ValueError as e:
+            return f"Not started. {e}"
         if not bed_is_clear:
             return ("Not started. Take a camera_snapshot, check that the bed is empty, then call "
                     "again with bed_is_clear=true.")
@@ -378,13 +456,24 @@ def build(printer, feeds: dict | None = None, work: Path | None = None, watch=No
             with job_file(filename) as path:
                 state = printer.snapshot_state(max_age=5)    # again: a download takes a while
                 ok, why = st.can_start(state)
-                problems = (preflight.check(path, state, _plate_of(filename), model=pmodel) if ok else [why])
+                plan = None
+                if not ok:
+                    problems = [why]
+                elif slots is None and not (pmodel.ams and st.has_ams(state)):
+                    problems = preflight.check(path, state, _plate_of(filename), model=pmodel)    # no AMS: the external spool
+                else:
+                    problems, plan = preflight.plan(path, state, _plate_of(filename), model=pmodel, slots=slots)
             if problems:
-                return "Not started. " + " ".join(problems)
+                unclear = plan is not None and not plan.ok and slots is None and any(
+                    len(c) != 1 for c in plan.candidates.values())
+                return "Not started. " + " ".join(problems) + (_candidates_text(plan) if unclear else "")
             answered, note = True, ""
             options = dict(**({} if _plate_of(filename) == 1 else {"plate": _plate_of(filename)}),
                            bed_leveling=bed_leveling is not False, flow_cali=flow_calibration is True,
                            timelapse=timelapse is True)      # leveling off only for a False; the others on only for a True (the MCP layer may coerce words to bools before this)
+            used = plan.slots if plan is not None and plan.use_ams else None
+            if used:                                          # from AMS slots; the external spool's start is as it always was
+                options.update(use_ams=True, ams_mapping=plan.ams_mapping)
             try:
                 printer.start_print(filename, **options)
             except NoAnswer:
@@ -406,7 +495,13 @@ def build(printer, feeds: dict | None = None, work: Path | None = None, watch=No
             return f"Failed: {e}"
         started, state, error = wait_for(lambda s: st.job_started(s, filename), START_WAIT)
         if started:
-            return f"Started {filename}." + note
+            slots_used[filename] = used
+            if record and library is not None:
+                try:        # only the slot plan: a start from chat never took the file out of the queue, and still doesn't
+                    library.plan_slots(filename, used)
+                except Exception as e:                   # the print is running: a records problem is not its failure
+                    log.warning("Couldn't record the slots of %s: %r", filename, e)
+            return f"Started {filename}." + (_mapping_text(plan) if used else "") + note
         seen = st.summarize(state or {})
         details = [f"it {'answered' if answered else 'never answered'} the start command",
                    f"it reports {seen['state'] or 'an unknown state'}"
@@ -538,7 +633,8 @@ def build(printer, feeds: dict | None = None, work: Path | None = None, watch=No
 
     def add_spool(material: str, color_hex: str, color_name: str = "", brand: str = "", weight_g: float = 1000,
                   nozzle_min: int = 0, nozzle_max: int = 0, bed_min: int = 0, bed_max: int = 0,
-                  diameter_mm: float = 1.75, load_now: bool = False, set_printer: bool = False) -> str:
+                  diameter_mm: float = 1.75, load_now: bool = False, set_printer: bool = False,
+                  slot: str = "Ext") -> str:
         """Add a filament spool to the owner's records. When the owner sends a photo of a spool label, read
         these facts from it yourself (give the colour name's best hex, e.g. Bone White is #E3DAC9; leave
         what the label doesn't print at 0 or empty), say what you read in one short message and let the
@@ -557,27 +653,32 @@ def build(printer, feeds: dict | None = None, work: Path | None = None, watch=No
             diameter_mm: 1.75; anything else is refused.
             load_now: True when this spool is going on the printer now (it becomes the loaded spool).
             set_printer: True only when the spool is going on now and nothing is printing: also sets the
-                printer's external spool to this type and colour. Needs load_now.
+                printer's slot to this type and colour. Needs load_now.
+            slot: Where it goes: "Ext" (the external spool, the default) or an AMS slot "A1" to "D4" as the
+                printer's screen names it. Only with load_now.
         """
         try:
             return spools.add_spool(library, printer, {
                 "material": material, "color": color_hex, "color_name": color_name, "brand": brand,
                 "total_g": weight_g, "nozzle_min": nozzle_min, "nozzle_max": nozzle_max, "bed_min": bed_min,
-                "bed_max": bed_max, "diameter_mm": diameter_mm}, loaded=load_now, set_printer=set_printer)
+                "bed_max": bed_max, "diameter_mm": diameter_mm}, loaded=load_now, set_printer=set_printer, slot=slot)
         except PrinterError as e:
             return f"Failed: {e}"
 
-    def set_spool_on_printer(spool_id: str) -> str:
-        """Set the printer's external spool (type, colour, temperatures) from a spool in the owner's records
-        and mark it as the loaded one. Only when the owner says that spool is on the printer now and nothing
-        is printing. spool_id is from queue_and_supplies' spool list or add_spool."""
+    def set_spool_on_printer(spool_id: str, slot: str = "Ext") -> str:
+        """Set one of the printer's slots (type, colour, temperatures) from a spool in the owner's records and
+        record the spool as being there. Only when the owner says that spool is in that slot now and nothing is
+        printing. spool_id is from queue_and_supplies' spool list or add_spool. slot is "Ext" (the external
+        spool, the default; it also marks the spool as the loaded one) or an AMS slot "A1" to "D4" as the
+        printer's screen names it."""
         try:
-            return spools.set_spool_on_printer(library, printer, spool_id)
+            return spools.set_spool_on_printer(library, printer, spool_id, slot=slot)
         except PrinterError as e:
             return f"Failed: {e}"
 
-    start_print.without_camera_check = lambda filename, bed_leveling=True, flow_calibration=False, timelapse=False: \
-        _start(filename, True, False, bed_leveling, flow_calibration, timelapse)   # the dashboard did its own
+    start_print.without_camera_check = lambda filename, bed_leveling=True, flow_calibration=False, timelapse=False, slots=None: \
+        _start(filename, True, False, bed_leveling, flow_calibration, timelapse, slots)   # the dashboard did its own
+    start_print.slots_used = slots_used.get      # for the dashboard's records: which slots fed the file's last start
     basic = [printer_status, camera_snapshot, check_bed, pause_print, resume_print, stop_print, set_light,
              list_files, start_print, print_history, queue_and_supplies, system_health,
              watcher_status, set_watcher]
@@ -988,7 +1089,7 @@ def build(printer, feeds: dict | None = None, work: Path | None = None, watch=No
         if not bed_is_clear:
             return [summary + " Not started yet: call check_bed, look at the photos, then call again with "
                     "go=True and bed_is_clear=True.", *picture]
-        return [summary + " " + _start(name, True, True), *picture]
+        return [summary + " " + _start(name, True, True, record=True), *picture]
 
     # ---------- editing a model that is already on the server ----------
 

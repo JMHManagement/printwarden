@@ -38,6 +38,10 @@ class PrinterModel:
     bed_types: tuple = BED_TYPES
     camera: str = "jpeg-6000"  # liveview "local" in printers/<id>.json: JPEG frames over TLS on port 6000
     flow_calibration: bool = True    # printers/<id>.json support_flow_calibration; the start command's flow_cali
+    # Whether the model takes an AMS (the four-slot Automatic Material System): printers/<id>.json `use_ams_type`
+    # "generic" and `support_ams_humidity` (C12, the P1S: both). The A1's use_ams_type is "f1", the AMS lite, a
+    # different unit this program doesn't support, so the A1 stays False.
+    ams: bool = False
     # What the failure watcher's prompts say about the machine (watcher.prompt_for): what it looks like and
     # how it moves, where the built-in camera sits, and the sentence about the plate that goes with the
     # slicer file's description of the job. The A1's are the words its prompt was tuned on, so don't reword them.
@@ -83,7 +87,7 @@ P1S = PrinterModel(
     key="P1S", name="Bambu Lab P1S", model_id="C12", serial_prefix="01P",
     start_gcode=re.compile(r";===== machine: P1S(?:-\d(?:\.\d)?)? =+\s*$"),
     machine="Bambu Lab P1S {n} nozzle", process_suffix=" @BBL X1C", filament_by_suffix=False,
-    flow_calibration=False, last_open_firmware="01.08.01.00", auth_firmware="01.08.02.00",
+    flow_calibration=False, ams=True, last_open_firmware="01.08.01.00", auth_firmware="01.08.02.00",
     machine_description=(
         "The P1S is an enclosed CoreXY printer: a box with a glass door at the front and a glass lid, so every "
         "picture is taken inside the box or through glass. The bed moves only up and down: it never slides "

@@ -24,7 +24,7 @@ if __name__ == "__main__" and sys.argv[1:2] in (["tray"], ["desktop"]):
     raise SystemExit((tray.main if sys.argv[1] == "tray" else desktop.main)(sys.argv[2:]))
 
 from . import (backup, config, dashboard, health, hms, job, journal, judges, library, makerworld, printers, push, remote, setup,
-               state, toolpath, tools, verdicts, watcher, webhook)
+               slicer, state, toolpath, tools, verdicts, watcher, webhook)
 from .bambu import Printer
 from .camera import CameraFeed, open_webcam
 from .procutil import RESTART_EXIT_CODE
@@ -78,6 +78,7 @@ def serve(cfg: config.Config) -> None:
 
     import uvicorn
 
+    slicer.configure(cfg.slicer_memory_gb)      # every Bambu Studio run is capped at this many GB (0 = no cap)
     printer = connect(cfg)
     feeds = {"printer": CameraFeed(printer.open_camera)}
     if cfg.webcam_device:
@@ -171,10 +172,14 @@ def serve(cfg: config.Config) -> None:
     toolset = tools.build(printer, feeds, data, watch, bed_judge=bed_judge, health=system, journal=book,
                           library=records, verdicts=looks_db, makerworld_store=mw_store)
     named = {f.__name__: f for f in toolset}
+
+    def dashboard_start(filename, clear, **options):
+        return named["start_print"].without_camera_check(filename, **options)
+    dashboard_start.slots_used = named["start_print"].slots_used       # which AMS slots fed the file just started
     apps = [uvicorn.Config(dashboard.build_app(printer, feeds, auth, history, lambda: connector_ready,
                                                set_connector_hash, watch,
                                                toolpaths=paths, journal=book, list_files=named["list_files"],
-                                               start_print=(lambda f, clear, **o: named["start_print"].without_camera_check(f, **o)), download=printer.download,
+                                               start_print=dashboard_start, download=printer.download,
                                                work=data, library=records, push=devices, tools=named,
                                                secure_url=cfg.secure_url, verdicts=looks_db, health=system, bed_judge=bed_judge, label_reader=label_reader,
                                                restart=restart_soon,

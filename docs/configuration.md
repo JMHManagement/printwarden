@@ -60,6 +60,12 @@ How the failure watcher judges prints and how often it looks. The detector is th
 | `detector_url` | `""` | Obico ml_api, e.g. "http://127.0.0.1:3333"; empty = off |
 | `detector_image_url` | `""` | the picture the detector fetches, as seen from its container |
 
+## Slicing
+
+| Setting | Default | What it does |
+|---|---|---|
+| `slicer_memory_gb` | `"auto"` | the most memory (GB) one Bambu Studio slice may use before it is stopped; "auto" = half this computer's memory (8 GB if that can't be read); 0 = no limit. Windows only |
+
 ## Webhook (optional)
 
 One JSON POST per event, for other tools (Home Assistant, n8n, a script). Phone notifications are set up from the dashboard, not here.

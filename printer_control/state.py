@@ -30,16 +30,82 @@ def merge(state: dict, delta: dict) -> dict:
     its error too once the new job is being prepared."""
     if starts_new_job(state, delta):
         forget_job(state, errors=_enters_prepare(state, delta))
-    return _fold(state, delta)
+    _fold(state, delta)
+    _drop_absent_units(state, delta)
+    return state
 
 
-def _fold(state: dict, delta: dict) -> dict:
+def _fold(state: dict, delta: dict, path: tuple = ()) -> dict:
     for key, value in delta.items():
-        if isinstance(value, dict) and isinstance(state.get(key), dict):
-            _fold(state[key], value)
+        if path == ("ams",) and key == "ams" and isinstance(value, list):
+            state[key] = _fold_units(state.get(key) if isinstance(state.get(key), list) else [], value)
+        elif isinstance(value, dict) and isinstance(state.get(key), dict):
+            _fold(state[key], value, path + (key,))
         else:
             state[key] = value
     return state
+
+
+def _drop_absent_units(state: dict, delta: dict) -> None:
+    """The AMS units a report says are no longer there. The one positive evidence is `ams_exist_bits` in the report's
+    ams section (a bit per unit, bit n for unit n; AMS HT 128-135 at bit 4 + n - 128: Bambu Studio's DevFilaSystem.cpp,
+    ha-bambulab): the printer sends it with a full AMS report and a unit whose bit is clear is gone. A report that
+    merely lacks a unit proves nothing (the printer sends only what changed), so without the bits units are only merged."""
+    section = delta.get("ams")
+    bits = section.get("ams_exist_bits") if isinstance(section, dict) else None
+    try:
+        exist = int(str(bits), 16) if bits is not None else None
+    except ValueError:
+        exist = None
+    units = state.get("ams", {}).get("ams") if isinstance(state.get("ams"), dict) else None
+    if exist is None or not isinstance(units, list):
+        return
+
+    def present(unit) -> bool:
+        number = _int(unit.get("id")) if isinstance(unit, dict) else None
+        if number is None:
+            return False
+        bit = number if 0 <= number < 4 else 4 + number - 128 if 128 <= number < 136 else None
+        return bit is None or bool(exist >> bit & 1)
+    state["ams"]["ams"] = [u for u in units if present(u)]
+
+
+def _fold_units(known: list, delta: list) -> list:
+    """The AMS units in a delta, folded into the known ones by their "id" (the printer sends the unit and tray it
+    is talking about, not the other three: OpenBambuAPI's mqtt.md, ha-bambulab's AMSList). A unit not seen before is
+    added. Each unit's "tray" list is folded the same way by tray "id"."""
+    units = [u for u in known if isinstance(u, dict)]
+    for unit in delta:
+        if not isinstance(unit, dict) or "id" not in unit:
+            continue                  # a unit that names no id can't be matched to one: ignored, never added
+        old = next((u for u in units if str(u.get("id")) == str(unit["id"])), None)
+        if old is None:
+            units.append(unit)
+            continue
+        for key, value in unit.items():
+            if key == "tray" and isinstance(value, list) and isinstance(old.get("tray"), list):
+                old["tray"] = _fold_trays(old["tray"], value)
+            else:
+                old[key] = value
+    return units
+
+
+def _fold_trays(known: list, delta: list) -> list:
+    """A tray in a delta is folded into the known tray with the same "id". A tray carrying nothing but its "id" is an
+    empty slot (OpenBambuAPI: "An empty tray contains only id"): it replaces the old tray whole, so nothing of the
+    spool that was taken out is kept."""
+    trays = [t for t in known if isinstance(t, dict)]
+    for tray in delta:
+        if not isinstance(tray, dict) or "id" not in tray:
+            continue
+        at = next((i for i, t in enumerate(trays) if str(t.get("id")) == str(tray["id"])), None)
+        if at is None:
+            trays.append(tray)
+        elif set(tray) <= {"id"}:
+            trays[at] = tray
+        else:
+            trays[at] = {**trays[at], **tray}
+    return trays
 
 
 def _enters_prepare(state: dict, delta: dict) -> bool:
@@ -99,8 +165,8 @@ def nozzle_mm(state: dict) -> float | None:
 
 
 def spool(state: dict) -> dict | None:
-    """The filament set for the external spool (an AMS isn't used; jobs always print from this spool): its type and colour, or None
-    if none is set. It is what was chosen on the printer's screen or in Bambu Handy, not measured."""
+    """The filament set for the external spool: its type and colour, or None if none is set. It is what was chosen on
+    the printer's screen or in Bambu Handy, not measured. An AMS slot's is ams_slots()."""
     tray = state.get("vt_tray")
     kind = str(tray.get("tray_type") or "").strip() if isinstance(tray, dict) else ""
     if not kind:
@@ -108,6 +174,116 @@ def spool(state: dict) -> dict | None:
     color = str(tray.get("tray_color") or "")      # RRGGBBAA; alpha 00 means none was set
     return {"type": kind, "color": f"#{color[:6].upper()}"
             if re.fullmatch(r"[0-9A-Fa-f]{8}", color) and color[6:] != "00" else None}
+
+
+# ---------- the AMS ----------
+# The P1S's report (OpenBambuAPI mqtt.md; ha-bambulab pybambu AMSList.print_update; Bambu Studio's
+# DeviceCore/DevFilaSystem.cpp): print.ams = {"ams": [{"id": "0", "humidity": "4", "tray": [{"id": "0",
+# "tray_type": "PLA", "tray_color": "RRGGBBAA", "tray_sub_brands": ..., "remain": 0-100 or -1, ...}, ...]}],
+# "tray_exist_bits": hex, bit unit*4+tray set when a spool is in the slot, "tray_now": "255" none, "254" the external
+# spool, else unit*4+tray}. Slots are named as the printer's screen names them: A1..D4 (unit A-D, slot 1-4), and Ext.
+UNIT_NAMES = "ABCD"
+
+
+def _ams_units_raw(state: dict) -> list[dict]:
+    """The AMS units the printer reports, as dicts with a usable id (0-3), in id order."""
+    ams = state.get("ams")
+    units = ams.get("ams") if isinstance(ams, dict) else None
+    found = {}
+    for unit in units if isinstance(units, list) else []:
+        number = _int(unit.get("id")) if isinstance(unit, dict) else None
+        if number is not None and 0 <= number < len(UNIT_NAMES):
+            found[number] = unit
+    return [found[n] for n in sorted(found)]
+
+
+def has_ams(state: dict) -> bool:
+    """Whether the printer reports at least one AMS unit."""
+    return bool(_ams_units_raw(state))
+
+
+def _int(value) -> int | None:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _exist_bits(state: dict) -> int | None:
+    bits = state["ams"].get("tray_exist_bits") if isinstance(state.get("ams"), dict) else None
+    try:
+        return int(str(bits), 16) if bits is not None else None
+    except ValueError:
+        return None
+
+
+def _slot(unit_number: int, tray_number: int, tray: dict | None, bits: int | None, active: int | None) -> dict:
+    """One slot. Empty when the printer sent the tray as just its id, or its exist bit is clear (the P1S reports the
+    bits even though it sends no per-tray state: ha-bambulab). A tray present but with no type set is not empty:
+    a spool is there, but nothing says what it is."""
+    index = unit_number * 4 + tray_number
+    tray = tray if isinstance(tray, dict) else {}
+    empty = set(tray) <= {"id"} or (bits is not None and not bits >> index & 1)
+    kind = "" if empty else str(tray.get("tray_type") or "").strip()
+    color = "" if empty else str(tray.get("tray_color") or "")        # RRGGBBAA; alpha 00 means none was set
+    remain = _int(tray.get("remain")) if not empty else None          # -1: the printer doesn't know
+    low, high = (_int(tray.get(k)) for k in ("nozzle_temp_min", "nozzle_temp_max"))
+    return {"slot": f"{UNIT_NAMES[unit_number]}{tray_number + 1}", "unit": unit_number, "tray": tray_number,
+            "index": index, "empty": empty, "type": kind or None,
+            "color": f"#{color[:6].upper()}" if re.fullmatch(r"[0-9A-Fa-f]{8}", color) and color[6:] != "00" else None,
+            "name": (str(tray.get("tray_sub_brands") or "").strip() or None) if not empty else None,
+            "remain_percent": remain if remain is not None and 0 <= remain <= 100 else None,
+            "nozzle_min": low if low and low > 0 else None, "nozzle_max": high if high and high > 0 else None,
+            "tray_info_idx": "" if empty else str(tray.get("tray_info_idx") or ""), "active": active == index}
+
+
+def _active_index(state: dict) -> int | None:
+    ams = state.get("ams")
+    now = _int(ams.get("tray_now")) if isinstance(ams, dict) else None
+    return now if now is not None and 0 <= now < 16 else None
+
+
+def ams_slots(state: dict) -> list[dict]:
+    """Every slot of every reported AMS unit, A1 first: {"slot", "unit", "tray", "index" (unit*4+tray, the number
+    Bambu uses for tray_now and ams_mapping), "empty", "type", "color" "#RRGGBB", "name", "remain_percent",
+    "nozzle_min", "nozzle_max", "tray_info_idx", "active"}. Unknown values are None, never guessed."""
+    bits, active, slots = _exist_bits(state), _active_index(state), []
+    for unit in _ams_units_raw(state):
+        number = _int(unit["id"])
+        trays = {_int(t.get("id")): t for t in unit.get("tray") or [] if isinstance(t, dict)} \
+            if isinstance(unit.get("tray"), list) else {}
+        slots += [_slot(number, n, trays.get(n), bits, active) for n in range(4)]
+    return slots
+
+
+def ams_units(state: dict) -> list[dict]:
+    """The AMS units with their slots: {"unit", "name" "A", "humidity_level" 1-5 (the printer's own scale), "humidity_percent"
+    (only newer firmware sends it), "temp_c", "slots"}."""
+    slots = ams_slots(state)
+    out = []
+    for unit in _ams_units_raw(state):
+        number = _int(unit["id"])
+        level, percent = _int(unit.get("humidity")), _int(unit.get("humidity_raw"))
+        try:
+            temp = float(unit.get("temp"))
+        except (TypeError, ValueError):
+            temp = None
+        out.append({"unit": number, "name": UNIT_NAMES[number],
+                    "humidity_level": level if level is not None and 1 <= level <= 5 else None,
+                    "humidity_percent": percent if percent is not None and 0 <= percent <= 100 else None,
+                    "temp_c": temp, "slots": [s for s in slots if s["unit"] == number]})
+    return out
+
+
+def active_slot(state: dict) -> str | None:
+    """The slot the printer is feeding from now: "A2", "Ext" for the external spool, None for nothing (tray_now 255)."""
+    ams = state.get("ams")
+    now = _int(ams.get("tray_now")) if isinstance(ams, dict) else None
+    if now == 254:
+        return "Ext"
+    if now is None or not 0 <= now < 16:
+        return None
+    return f"{UNIT_NAMES[now // 4]}{now % 4 + 1}"
 
 
 def is_full_report(report: dict) -> bool:
@@ -129,8 +305,10 @@ def hms_codes(state: dict) -> list[str]:
     return codes
 
 
-def summarize(state: dict) -> dict:
-    """The readable status. Missing fields come back as None, never as a guessed value."""
+def summarize(state: dict, model=None) -> dict:
+    """The readable status. Missing fields come back as None, never as a guessed value. With a `model` (printers.py)
+    that takes no AMS, "ams" is None whatever the printer reports (an A1's AMS lite, say): a job can only start from
+    the external spool there, so the display must not offer more."""
     gcode_state = state.get("gcode_state")
     return {
         "state": gcode_state,
@@ -141,6 +319,8 @@ def summarize(state: dict) -> dict:
         "failed": gcode_state == "FAILED",
         "file": state.get("subtask_name") or state.get("gcode_file") or None,
         "filament": spool(state),
+        "ams": ({"units": ams_units(state), "active": active_slot(state)}
+                if has_ams(state) and (model is None or getattr(model, "ams", False)) else None),
         "progress_percent": state.get("mc_percent"),
         "minutes_remaining": state.get("mc_remaining_time"),
         "layer": state.get("layer_num"),

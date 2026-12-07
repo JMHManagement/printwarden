@@ -35,6 +35,14 @@ Without it the dashboard, files, camera, watcher and starting a print all work. 
 page or from Claude) answers that Bambu Studio isn't installed and where to get it, and you can slice in Bambu Studio
 yourself and upload the `.gcode.3mf` instead. Restart PrintWarden after installing Studio.
 
+## The slicer's memory cap
+
+A very complex model, or a multi-filament one, can make Bambu Studio's slicer use a huge amount of memory (one slice once used all of
+a 64 GB PC's memory and page file). On **Windows** PrintWarden therefore stops the slicer, and everything it started, if it uses
+more than **`slicer_memory_gb`** GB (default `auto`: half this computer's memory, or 8 GB if that can't be read) and answers "The slicer used more than N GB and was stopped, so nothing was
+sliced". Nothing is sent to the printer. Try a simpler model or one filament, or set a higher `slicer_memory_gb` number in `config.toml`
+(`0` turns the cap off). On Linux and in Docker the setting does nothing. See [configuration](configuration.md).
+
 ## Where models come from
 
 On the dashboard's New job page you can drop a file, paste a link, or use the model library:

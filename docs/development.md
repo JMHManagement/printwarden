@@ -17,7 +17,7 @@ python -m venv .venv
 ## Branches and releases
 
 - **`main` is the released version.** It only changes when a full update is published on purpose (a tagged
-  release such as `v1.0.0`; the Docker image's `latest` tag is built from release tags). Nothing is committed to it directly.
+  release such as `v1.0.0`; the Docker image, `ghcr.io/<owner>/<repository>`, gets its `latest` tag from release tags). Nothing is committed to it directly.
 - **`dev` is where the work happens.** Commits and pushes go there as often as needed; CI runs on it.
 - **To release:** make sure `dev` is green and the checklist below passes, update `CHANGELOG.md` and
   `__version__` in `printer_control/__init__.py`, then update `main` from `dev` and tag it.
@@ -51,7 +51,7 @@ python -m venv .venv
 | Add a judge backend (another API, a local model) | `judges.py`: give it `look(...)` and `check_bed(...)`, add it to `_backend` and `docs/local-judge.md` |
 | Add a setting | `Config` in `config.py` (with a comment), `config.example.toml`, then `python tools/gen_config_docs.py` |
 | Add a dashboard control | `dashboard.py` route (use `change()` so it is guarded), `dashboard.html`, a test in `tests/test_dashboard_*.py` |
-| Support another filament | `NOZZLE_RANGES`, `BED_RANGES` in `preflight.py` |
+| Support another filament | `NOZZLE_RANGES`, `BED_RANGES` in `preflight.py`, and `FLUSH_RANGES` there too (the nozzle temperatures Bambu's change-filament code uses to flush): a type missing from it is refused for plates that use more than one filament |
 | Support another printer | Add a row to the table in `printers.py`, taking every value from Bambu Studio's own files (`printers/<id>.json`, `profiles/BBL/machine/`; a test checks them when Studio is installed), then the checks follow the model. The watcher prompt's description of the machine and its camera (`machine_description`, `camera_view`, `bed_note`) is part of the row; the 256 mm bed in `job.py`/`toolpath.py` is shared by the A1 and P1S. Read [safety.md](safety.md) first; this needs the hardware to test. |
 
 ## Checklist before publishing changes

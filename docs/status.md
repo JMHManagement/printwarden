@@ -1,6 +1,6 @@
 # Status: what is proven and what is not
 
-PrintWarden 1.0.0 was built and tried around one printer on one home network. This page is honest about what has been
+PrintWarden 1.1.0 was built and tried around one printer on one home network. This page is honest about what has been
 seen working on real hardware and what has only been tested against fakes (the automatic tests never touch a real printer).
 
 ## At a glance
@@ -9,7 +9,7 @@ seen working on real hardware and what has only been tested against fakes (the a
 |---|---|
 | **Bambu Lab A1** (0.4 mm nozzle, external spool, firmware 01.04.00.00) | Seen working: status, cameras, files, the Claude judge on real pictures, the setup page's printer search |
 | **Bambu Lab P1S** | **Not yet run on a real printer.** Built from Bambu's own files and tested against fakes only |
-| AMS (multi-colour) | Not supported: external spool only |
+| AMS (P1S) | **Built, not yet tried on a P1S with an AMS.** Slot reading, the slot-to-filament mapping, the temperature rules for multi-filament files, per-slot spools and the dashboard panel are tested against fakes and hand-built test files (not a real multi-colour slice). The A1 is unchanged and has no AMS support |
 | Windows, Linux and Docker installs | The code and installers are tested with fakes; **the Windows installer, the Linux installer, the tray app and the Docker image have not been tried on a clean machine** |
 
 ## Seen working on the real A1 and a real network
@@ -58,8 +58,26 @@ presets it borrows, and no flow calibration. What has been checked:
 What has not: a connection to a P1S, the setup page finding one, the camera, the file list, pause, stop and start, and the
 watcher's verdicts on a P1S. In particular the `file:///sdcard/` address in the start command is the A1's and is unconfirmed
 for the P1S (see `start_url` in [troubleshooting](troubleshooting.md#the-p1s)). The P1S's last firmware without authorization
-control (01.08.01.00) comes from Bambu forum reports, not from Bambu: see [firmware.md](firmware.md). With an AMS fitted the
-program still uses the external spool only and refuses files that print with more than one filament.
+control (01.08.01.00) comes from Bambu forum reports, not from Bambu: see [firmware.md](firmware.md).
+
+### The AMS on the P1S
+
+Built from the printer's reports as other projects document them (see the comments in `state.py` and `bambu.py`) and from
+Bambu Studio's own files, and tested against fakes plus multi-filament test files built by hand from Studio's installed P1S
+templates. Those files were **not sliced**, so a real multi-colour slice from Studio is itself still unproven. What has
+**not** been seen: a real AMS report on a real P1S (the slot, humidity and "feeding now" fields),
+`ams_mapping` being accepted by a printer and the right slot feeding each filament, `ams_filament_setting` for an AMS slot
+sticking, the flush-temperature rule against a real multi-colour print, and a spool reporting its remaining percent.
+Until someone runs it, treat a multi-colour start as an experiment and stay with the printer. **AMS Lite is not
+supported yet:** an A1 with an AMS Lite shows no AMS and prints from the external spool as before. The external spool
+can't be mixed with AMS slots. See [safety](safety.md#the-ams).
+
+### The slicer's memory cap
+
+Stopping a Bambu Studio slice that uses more than `slicer_memory_gb` (default `auto`: half this computer's memory) is
+tested against fakes only. A real single-filament slice has run under the cap (it used about 0.1 GB); a real
+multi-colour slice has not, so whether one stays under it is unknown. If a slice you expect to work is stopped, set a
+higher number (see [slicing](slicing.md#the-slicers-memory-cap)).
 
 ## Not tested at all
 

@@ -9,6 +9,7 @@ claude.ai connector is on the public internet, where a 6-digit PIN could be gues
 it has its own long password, set from this page once signed in and typed once in claude.ai.
 """
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import os
@@ -27,7 +28,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from . import __version__, backup, controls, filament, hms, printers, slicer, toolpath, watcher
+from . import __version__, ams, backup, controls, filament, hms, library as records, preflight, printers, slicer, toolpath, watcher
 from . import state as st
 from .bambu import PrinterError
 from .journal import plate_png, slice_facts
@@ -219,9 +220,9 @@ def build_app(printer, feeds: dict, auth: Auth, history: History, connector_read
             raw = await run_in_threadpool(printer.snapshot_state)
         except PrinterError as e:
             return JSONResponse({"online": False, "error": str(e), "auth": who, "cameras": list(feeds)})
-        summary = st.summarize(raw)
-        summary["wifi_signal"] = raw.get("wifi_signal")
         model = getattr(printer, "model", printers.A1)
+        summary = st.summarize(raw, model)           # "ams" is None for a model that takes no AMS: display and start agree
+        summary["wifi_signal"] = raw.get("wifi_signal")
         summary["printer_model"], summary["flow_calibration"] = model.key, model.flow_calibration
         # seconds rather than a time of day, so the page needs no clock agreement with this machine
         summary["seconds_into_layer"] = printer.seconds_into_layer()
@@ -504,6 +505,10 @@ def build_app(printer, feeds: dict, auth: Auth, history: History, connector_read
                 and body.get("bed_override") is not True):
             return JSONResponse({"error": f"The camera thinks something is on the bed ({seen.what or 'something'}). "
                                            "Clear it and take a new photo, or confirm that it is empty and start anyway."}, 409)
+        slots = body.get("slots")
+        if slots is not None and not (isinstance(slots, list) and 0 < len(slots) <= 8
+                                      and all(isinstance(x, str) and len(x) <= 8 for x in slots)):
+            return JSONResponse({"error": "slots must be a list of slot names, one per filament (such as [\"A1\", \"A2\"])."}, 400)
         if not start_lock.acquire(blocking=False):
             return JSONResponse({"error": "A start is already under way."}, 409)
         try:
@@ -511,14 +516,18 @@ def build_app(printer, feeds: dict, auth: Auth, history: History, connector_read
             options = {"bed_leveling": body.get("bed_leveling") is not False,       # on unless the owner turned it off
                        "flow_calibration": body.get("flow_calibration") is True,
                        "timelapse": body.get("timelapse") is True}
+            if slots is not None:
+                options["slots"] = slots
             result = await run_in_threadpool(lambda: start_print(filename, True, **options))
+            used = getattr(start_print, "slots_used", None)
+            used = (used(filename) if used else None) or slots     # what the start really used, else what was asked for
         finally:
             start_lock.release()
         if result.startswith("Started"):
             if journal and issued[1]:
                 journal.started_with(issued[1])
             if library is not None:
-                library.started(filename)
+                library.started(filename, slots=used) if used else library.started(filename)
             return JSONResponse({"ok": True, "message": result})
         return JSONResponse({"error": result}, 422)
 
@@ -701,9 +710,16 @@ def build_app(printer, feeds: dict, auth: Auth, history: History, connector_read
         except PrinterError as e:
             return JSONResponse({"error": str(e)}, 422)
 
+    def slot_of(body: dict) -> str:
+        """The slot a spool route names ("Ext" when it names none); a name that isn't a slot is the caller's mistake."""
+        try:
+            return records.slot_label(body.get("slot") or "Ext")
+        except PrinterError as e:
+            raise ValueError(str(e)) from None
+
     def spool_add(body: dict) -> str:
         return filament.add_spool(need(library), printer, body, loaded=bool(body.get("loaded")),
-                                  set_printer=bool(body.get("set_printer")))
+                                  set_printer=bool(body.get("set_printer")), slot=slot_of(body))
 
     def slice_it(body: dict) -> dict:
         args = {k: body[k] for k in ("model", "filament", "quality", "supports", "infill_percent", "wall_loops",
@@ -730,6 +746,54 @@ def build_app(printer, feeds: dict, auth: Auth, history: History, connector_read
         finally:
             start_lock.release()
         return JSONResponse({"ok": True, **result})
+
+    @contextlib.contextmanager
+    def plan_source(name: str):
+        """A local copy of a file on the card to read its filaments from: the server's own sliced copy while it is
+        the one on the card, otherwise one download (as start_print's checks make)."""
+        local = work / "sliced" / name if work else None
+        if local is not None and local.is_file() and name not in distrust:
+            yield local
+            return
+        if download is None or work is None:
+            raise PrinterError("This server can't read that file.")
+        scratch = work / "preflight"
+        scratch.mkdir(parents=True, exist_ok=True)
+        with thumb_lock, tempfile.TemporaryDirectory(dir=scratch) as tmp:      # one transfer at a time on the printer's FTP
+            copy = Path(tmp) / "job.gcode.3mf"
+            download(name, copy)
+            yield copy
+
+    def plan_of(name: str) -> dict:
+        model = getattr(printer, "model", printers.A1)
+        plate = int(m.group(1)) if (m := re.search(r"-plate(\d+)\.gcode\.3mf$", name)) else 1
+        state = printer.snapshot_state(max_age=5)
+        with plan_source(name) as path:
+            used, count = preflight.plate_filaments(path, plate)     # as start_print reads them: the same colours and count
+        if not used:
+            raise ValueError(f"{name} doesn't say which filaments it uses, so they can't be mapped to slots.")
+        chosen = ams.choose(used, state, model, None, count)
+        attached = bool(model.ams and st.has_ams(state))
+        return {"ams": attached,
+                "filaments": [{"index": f.index, "type": f.type, "color": f.color, "grams": f.grams} for f in used],
+                "slots": st.ams_slots(state) if attached else [],
+                "auto": {"ok": chosen.ok, "slots": chosen.slots if chosen.ok else None, "problems": chosen.problems,
+                         "notes": chosen.notes, "candidates": {str(i): v for i, v in chosen.candidates.items()}}}
+
+    async def ams_plan(request: Request) -> Response:
+        name = request.query_params.get("name", "")
+        try:
+            clean = slicer.safe_name(name) if name else ""
+        except PrinterError:
+            clean = ""
+        if not clean or clean != name or not name.lower().endswith(st.SLICED):
+            return JSONResponse({"error": "Name a sliced file on the printer (a .gcode.3mf)."}, 400)
+        try:
+            return JSONResponse(await run_in_threadpool(plan_of, name))
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, 422)
+        except PrinterError as e:
+            return JSONResponse({"error": str(e)}, 502)
 
     def sliced_file(request: Request) -> Path | None:
         if work is None:
@@ -987,7 +1051,7 @@ def build_app(printer, feeds: dict, auth: Auth, history: History, connector_read
         Route("/api/spool/scan", spool_scan, methods=["POST"]),
         Route("/api/spool/add", change(spool_add), methods=["POST"]),
         Route("/api/spool/set_printer", change(lambda b: filament.set_spool_on_printer(
-            need(library), printer, str(b.get("id", "")))), methods=["POST"]),
+            need(library), printer, str(b.get("id", "")), slot=slot_of(b))), methods=["POST"]),
         Route("/api/maintenance", change(maintenance), methods=["POST"]),
         Route("/api/queue", change(queue_change), methods=["POST"]),
         Route("/api/speed", change(lambda b: controls.set_speed(printer, b.get("speed"))), methods=["POST"]),
@@ -999,6 +1063,7 @@ def build_app(printer, feeds: dict, auth: Auth, history: History, connector_read
         Route("/api/models/fetch", change(lambda b: text_result(tool("fetch_model")(str(b.get("url", ""))))),
               methods=["POST"]),
         Route("/api/slice", slice_post, methods=["POST"]),
+        Route("/api/ams/plan", ams_plan),
         Route("/api/sliced", sliced_info),
         Route("/api/sliced/thumb", sliced_thumb),
         Route("/api/sliced/toolpath", sliced_shell),

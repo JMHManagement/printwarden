@@ -19,7 +19,12 @@ choose to send to Claude.
   [Using it with Claude](docs/using-claude.md).
 - **Slicing and model links.** Paste a Printables link, a direct file link, or drop a file, and PrintWarden slices it with
   Bambu Studio's own profiles for your printer and sends it. [Slicing](docs/slicing.md).
-- **Spools.** Keep your spools, add one by photographing its label, and see grams used per print.
+- **Spools.** Keep your spools, add one by photographing its label, and see grams used per print. With an AMS, a spool
+  can be recorded in each slot and the job is charged to the spool that fed it.
+- **The AMS (P1S).** The dashboard shows each AMS unit and slot (colour, type, how much is left, humidity), and a
+  one- or multi-colour print can be started from AMS slots: you see which slot feeds each filament and can change it
+  before you start. **Built and tested against fakes and hand-built test files, not yet tried on a P1S with an AMS.**
+  [Details](docs/safety.md#the-ams).
 - **History and timelapse.** Every job with its result, a timelapse video, and the files on the printer's card
   (rename, delete, print again).
 - **Alerts.** A generic JSON webhook for your other tools (Home Assistant, n8n, a script) and push notifications
@@ -36,8 +41,10 @@ choose to send to Claude.
 | **Bambu Lab A1** (0.2, 0.4, 0.6 or 0.8 mm nozzle) | **Tested on real hardware** (firmware 01.04.00.00) |
 | **Bambu Lab P1S** | **Supported, not yet tested on real hardware.** It is built from Bambu's own files with the same checks, and its tests pass against fakes, but nobody has run it on a P1S yet. Please say how it goes |
 
-**The AMS is not supported.** PrintWarden prints from the **external spool** only, and refuses a file that uses more than
-one filament. Other Bambu models (A1 mini, P1P, X1) are not supported. Details and what has and has not been seen working:
+**The AMS is supported on the P1S, but has never been tried on a real one.** Slots are read, filaments are matched to
+slots by type and colour, and a multi-colour file can be started. The **A1** (and a P1S with no AMS) print from the
+**external spool** exactly as before, and a file that uses more than one filament is refused there. AMS Lite is not
+supported yet: an A1 with an AMS Lite shows no AMS and prints from the external spool. Other Bambu models (A1 mini, P1P, X1) are not supported. Details and what has and has not been seen working:
 [status](docs/status.md).
 
 ## Before you start: printer firmware

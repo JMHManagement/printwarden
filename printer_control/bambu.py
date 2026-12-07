@@ -20,7 +20,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from . import printers
+from . import ams, printers
 from . import state as st
 from .procutil import no_window
 
@@ -346,18 +346,36 @@ class Printer:
 
     def set_external_filament(self, tray_type: str, color: str, nozzle_min=None, nozzle_max=None,
                               tray_info_idx: str = "", settle: float = 1.0) -> str:
-        """Tell the printer what is on its external spool (no AMS is used), then read its state back.
-        The keys and ids (ams_id 255, tray_id 254 = the external spool) are from OpenBambuAPI's
-        print.ams_filament_setting and ha-bambulab, confirmed on this A1 (firmware 01.04, 2026-12-03:
-        vt_tray reported the values sent after a pushall; it returns the nozzle temperatures as strings).
-        The printer may not echo a reply, so a missing one is settled by the state: it must show the
-        new type and colour. After a reply a mismatch is only a warning; after silence it is an error."""
+        """Tell the printer what is on its external spool: set_tray_filament for the slot "Ext"."""
+        return self.set_tray_filament(ams.EXT, tray_type, color, nozzle_min, nozzle_max, tray_info_idx, settle)
+
+    def set_tray_filament(self, slot: str, tray_type: str, color: str, nozzle_min=None, nozzle_max=None,
+                          tray_info_idx: str = "", settle: float = 1.0) -> str:
+        """Tell the printer what is in a slot, "Ext" (the external spool) or an AMS slot "A1".."D4" as its screen
+        names them, then read its state back. The keys and ids are from OpenBambuAPI's print.ams_filament_setting,
+        ha-bambulab, bambulabs_api (ams_id 255, tray_id 254 = the external spool) and Bambu Studio's
+        DeviceManager.cpp command_ams_filament_settings (an AMS slot: ams_id = the unit, 0-3, tray_id = the slot
+        inside it, 0-3). The external spool was confirmed on an A1 (firmware 01.04, 2026-12-03: vt_tray reported
+        the values sent after a pushall; it returns the nozzle temperatures as strings); an AMS slot is built from
+        those sources and not yet tried on a P1S.
+        The printer may not echo a reply, so a missing one is settled by the state: it must show the new type and
+        colour. After a reply a mismatch is only a warning; after silence it is an error."""
+        label = ams.normalise(slot)
+        if label is None:
+            raise PrinterError(f"{slot!r} isn't a slot name. Use A1 to D4 (the unit's letter and the slot's number on "
+                               "the printer's screen), or Ext for the external spool.")
         rgb = str(color or "").lstrip("#").upper()
         if len(rgb) != 6 or any(c not in "0123456789ABCDEF" for c in rgb):
             raise PrinterError("The spool's colour must be like #RRGGBB.")
+        if label != ams.EXT:
+            if not self.model.ams:
+                raise PrinterError(f"The {self.model.key} has no AMS, so slot {label} can't be set. Use Ext, the external spool.")
+            if label not in {s["slot"] for s in st.ams_slots(self.snapshot_state())}:
+                raise PrinterError(f"The printer reports no AMS unit {label[0]}, so slot {label} can't be set.")
         low, high = FILAMENT_NOZZLE.get(tray_type, (190, 240))
         lo, hi = int(nozzle_min or low), int(nozzle_max or high)
-        body = {"command": "ams_filament_setting", "ams_id": 255, "tray_id": 254, "tray_info_idx": tray_info_idx or "",
+        ams_id, tray_id = (255, 254) if label == ams.EXT else (ord(label[0]) - 65, int(label[1]) - 1)
+        body = {"command": "ams_filament_setting", "ams_id": ams_id, "tray_id": tray_id, "tray_info_idx": tray_info_idx or "",
                 "tray_color": rgb + "FF", "nozzle_temp_min": lo, "nozzle_temp_max": hi, "tray_type": tray_type,
                 "setting_id": ""}
         answered = True
@@ -367,7 +385,11 @@ class Printer:
             answered = False
 
         def matches() -> bool:
-            seen = st.spool(self.snapshot_state(max_age=0))
+            fresh = self.snapshot_state(max_age=0)
+            if label == ams.EXT:
+                seen = st.spool(fresh)
+            else:
+                seen = next((s for s in st.ams_slots(fresh) if s["slot"] == label and not s["empty"] and s["type"]), None)
             return bool(seen) and seen["type"].upper() == tray_type.upper() and seen["color"] == f"#{rgb}"
         confirmed = False
         for attempt in range(3):
@@ -382,12 +404,13 @@ class Printer:
                 break
             if attempt < 2:
                 time.sleep(settle)
-        done = f"Set the external spool to {tray_type}, #{rgb}, {lo}-{hi} C."
+        where = "the external spool" if label == ams.EXT else f"slot {label}"
+        done = f"Set {where} to {tray_type}, #{rgb}, {lo}-{hi} C."
         if confirmed:
             return done
         if not answered:
             raise PrinterError("The filament setting was sent, but the printer didn't confirm it: "
-                               "its spool still shows something else. Check its screen.")
+                               f"{'its spool' if label == ams.EXT else 'its slot ' + label} still shows something else. Check its screen.")
         return done + " The printer's state hasn't shown the change yet: check its screen."
 
     def gcode(self, line: str) -> None:
@@ -403,14 +426,17 @@ class Printer:
         self._full.clear()
 
     def start_print(self, filename: str, plate: int = 1, bed_leveling: bool = True, flow_cali: bool = False,
-                    timelapse: bool = False) -> None:
+                    timelapse: bool = False, use_ams: bool = False, ams_mapping=None) -> None:
         """Start a sliced .gcode.3mf that is already on the printer's SD card. The answer only says
         the printer heard; whether it begins shows in the state afterwards. The three switches are
         Bambu Studio's print-dialog options: bed leveling is ON unless the owner turns it off, flow
         calibration and timelapse are OFF unless the owner turns them on. A model with no flow calibration
-        (printers.py) refuses it."""
+        (printers.py) refuses it. With `use_ams` the job prints from AMS slots: `ams_mapping` is Bambu Studio's
+        list, one number per project filament (unit*4 + slot, -1 for a filament the plate doesn't use), as
+        ams.choose makes it; without it the job prints from the external spool and nothing is mapped."""
         if flow_cali and not self.model.flow_calibration:
             raise PrinterError(f"The {self.model.key} has no flow calibration option, so it can't be switched on.")
+        mapping_fields = self._mapping_fields(use_ams, ams_mapping)
         # Before sending: a report of the new job may arrive before the answer does.
         self.forget_job()
         # Keys checked 2026-11-12 against OpenBambuAPI mqtt.md (print.project_file), which lists
@@ -426,15 +452,40 @@ class Printer:
         # With leveling off the printer uses the mesh it already has. vibration_cali is always false. Studio passes layer_inspect true, which the A1 can't do
         # (printers/N2S.json and C12.json: support_first_layer_inspect false), so false here. bed_type "auto"
         # is OpenBambuAPI's value for local prints; Studio passes the plate ("textured_plate").
-        # No AMS: the filament is always the external spool, so use_ams is false and nothing is mapped.
+        # Without use_ams the filament is the external spool: use_ams false and nothing mapped (the A1's payload
+        # since the first print, byte for byte). With it, the mapping follows Bambu Studio (SelectMachine.cpp,
+        # get_ams_mapping_result): ams_mapping is a list indexed by project filament holding the tray number
+        # unit*4 + slot, -1 for an unused filament; Studio also sends ams_mapping2 (the same as {ams_id, slot_id}
+        # pairs). The P1S on 01.08 isn't known to need ams_mapping2 (the H2 firmware does; bambu-printer-manager's
+        # protocol reference sends both to P1 printers too); it is sent because Studio sends it and a printer
+        # ignores keys it doesn't know. OpenBambuAPI's mqtt.md describes a "reverse", 5-element right-aligned list:
+        # Studio's source indexes by project filament, which is what is followed here.
         self.command("print", {
             "command": "project_file", "param": f"Metadata/plate_{plate}.gcode",
             "url": f"{self.start_url}{filename}", "subtask_name": st.job_name(filename),
             "file": "", "md5": "", "project_id": "0", "profile_id": "0", "task_id": "0",
             "subtask_id": "0", "bed_type": "auto", "timelapse": bool(timelapse),
             "bed_leveling": bool(bed_leveling), "bed_levelling": bool(bed_leveling), "flow_cali": bool(flow_cali),
-            "vibration_cali": False, "layer_inspect": False, "use_ams": False, "ams_mapping": "",
+            "vibration_cali": False, "layer_inspect": False, **mapping_fields,
         }, timeout=15.0)
+
+    def _mapping_fields(self, use_ams: bool, ams_mapping) -> dict:
+        """The use_ams and ams_mapping keys of a start: today's pair when nothing is mapped, else the list (and its
+        ams_mapping2). Refused for a mapping that can't be right: a wrong one makes the printer pause or print the
+        wrong filament."""
+        if not use_ams:
+            if ams_mapping not in (None, "", []):
+                raise PrinterError("An AMS mapping was given but use_ams is off: nothing would be mapped.")
+            return {"use_ams": False, "ams_mapping": ""}
+        if not self.model.ams:
+            raise PrinterError(f"The {self.model.key} has no AMS, so a job can't be started from one.")
+        ok = (isinstance(ams_mapping, (list, tuple)) and ams_mapping
+              and all(isinstance(n, int) and not isinstance(n, bool) and -1 <= n < 16 for n in ams_mapping)
+              and any(n >= 0 for n in ams_mapping))
+        if not ok:
+            raise PrinterError("The AMS mapping must be a list with a slot number (0-15) for each filament the plate "
+                               "uses and -1 for the others.")
+        return {"use_ams": True, "ams_mapping": list(ams_mapping), "ams_mapping2": ams.mapping2(list(ams_mapping))}
 
     # ---------- camera ----------
 

@@ -9,6 +9,7 @@ import re
 
 from . import preflight, printers, slicer
 from .bambu import FILAMENT_NOZZLE, PrinterError
+from .library import slot_label
 
 DIAMETER_MM = 1.75               # the A1 takes nothing else
 BUSY = ("RUNNING", "PAUSE", "PREPARE")
@@ -246,15 +247,25 @@ def _check_idle(printer) -> None:
                            "Wait until it has finished.")
 
 
-def _set_printer(printer, spool: dict) -> str:
-    return printer.set_external_filament(**printer_setting(spool, getattr(printer, "model", printers.A1)))
+def _set_printer(printer, spool: dict, slot: str = "Ext") -> str:
+    """Send the spool's facts to the printer's `slot`. The external spool also works on a printer object
+    that only has the older set_external_filament (the A1's, and test fakes)."""
+    setting = printer_setting(spool, getattr(printer, "model", printers.A1))
+    if hasattr(printer, "set_tray_filament"):
+        return printer.set_tray_filament(slot, **setting)
+    if slot == "Ext":
+        return printer.set_external_filament(**setting)
+    raise PrinterError("This printer can't set an AMS slot from here. Set it on the printer's screen.")
 
 
-def add_spool(lib, printer, facts: dict, loaded: bool = False, set_printer: bool = False) -> str:
+def add_spool(lib, printer, facts: dict, loaded: bool = False, set_printer: bool = False,
+              slot: str = "Ext") -> str:
     """Add a spool from label facts. With `set_printer` (only for a spool going on now) the printer's
-    external spool is set too; if that step fails, or the printer can't be reached to check it is
-    idle, the spool is still added and the message says the printer wasn't set. A running print
-    (PrinterBusy) refuses the whole request: nothing is changed."""
+    `slot` (the external spool, or an AMS slot "A1".."D4") is set too; if that step fails, or the
+    printer can't be reached to check it is idle, the spool is still added and the message says the
+    printer wasn't set. `loaded` means "going on the printer now": the spool is then recorded in `slot`.
+    A running print (PrinterBusy) refuses the whole request: nothing is changed."""
+    slot = slot_label(slot)
     if set_printer and not loaded:
         raise PrinterError("Setting the printer is for the spool going on it now: mark it as loaded now too.")
     spool = normalise(facts)
@@ -266,25 +277,31 @@ def add_spool(lib, printer, facts: dict, loaded: bool = False, set_printer: bool
             raise
         except PrinterError as e:       # can't tell whether it is printing: add the spool, leave the printer
             unreachable, set_printer = str(e), False
-    lib.spool({"action": "add", **{k: v for k, v in spool.items() if v is not None}, "loaded": loaded})
+    where = {} if slot == "Ext" else {"slot": slot if loaded else None}    # an AMS spool is not "the loaded one"
+    lib.spool({"action": "add", **{k: v for k, v in spool.items() if v is not None}, "loaded": loaded, **where})
     message = "Spool added."
     if unreachable:
         message += f" The printer was not set: {unreachable}"
     if set_printer:
         try:
-            message += " " + _set_printer(printer, spool)
+            message += " " + _set_printer(printer, spool, slot)
         except PrinterError as e:
             message += f" The printer was not set: {e}"
     return message
 
 
-def set_spool_on_printer(lib, printer, spool_id: str) -> str:
-    """Set the printer's external spool from a stored spool, and mark that spool as the loaded one. The
-    stored record is left as it is."""
+def set_spool_on_printer(lib, printer, spool_id: str, slot: str = "Ext") -> str:
+    """Set the printer's `slot` (the external spool, or an AMS slot "A1".."D4") from a stored spool, and
+    record that spool as being there. The stored record's facts are left as they are."""
+    slot = slot_label(slot)
     spool = lib.get(spool_id)
     if spool is None:
         raise PrinterError("No such spool.")
     _check_idle(printer)
-    message = _set_printer(printer, spool)
-    lib.spool({"action": "load", "id": spool_id})
-    return f"{spool.get('name') or spool.get('material')} is now the loaded spool. {message}"
+    message = _set_printer(printer, spool, slot)
+    name = spool.get("name") or spool.get("material")
+    if slot == "Ext":
+        lib.spool({"action": "load", "id": spool_id})
+        return f"{name} is now the loaded spool. {message}"
+    lib.put_in_slot(spool_id, slot)
+    return f"{name} is now in {slot}. {message}"

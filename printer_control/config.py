@@ -5,6 +5,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import procutil
+
 def home(env=os.environ) -> Path:
     """Where config.toml and data/ live: PRINTWARDEN_HOME if set (a container's volume), else the
     project folder."""
@@ -63,6 +65,8 @@ class Config:
     watch_shots: int = 3             # webcam pictures per look, a few seconds apart
     detector_url: str = ""           # Obico ml_api, e.g. "http://127.0.0.1:3333"; empty = off
     detector_image_url: str = ""     # the picture the detector fetches, as seen from its container
+    # --- slicing ---
+    slicer_memory_gb: float | str = "auto"   # the most memory (GB) one Bambu Studio slice may use before it is stopped; "auto" = half this computer's memory (8 GB if that can't be read); 0 = no limit. Windows only
     # --- webhook (optional) ---
     webhook_url: str = ""            # JSON events (job started/ended, alerts, non-ok looks) are POSTed here
     webhook_secret: str = ""         # if set, each body is signed with HMAC-SHA256 in X-Printwarden-Signature
@@ -76,7 +80,9 @@ def load(path: Path = CONFIG_PATH) -> Config:
         if key in raw and key not in _noted:
             _noted.add(key)
             log.warning("config.toml: %s is a retired setting and is ignored.", key)
-    return Config(**{k: v for k, v in raw.items() if k in Config.__dataclass_fields__})
+    config = Config(**{k: v for k, v in raw.items() if k in Config.__dataclass_fields__})
+    config.slicer_memory_gb = procutil.normalize_memory_setting(config.slicer_memory_gb)   # a number or "auto"
+    return config
 
 
 def save_value(key: str, value: str, path: Path = CONFIG_PATH) -> None:

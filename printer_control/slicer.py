@@ -14,7 +14,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import printers
+from . import printers, procutil
 from .bambu import PrinterError
 from .printers import A1, PrinterModel
 from .procutil import no_window
@@ -55,6 +55,17 @@ def find_studio(platform: str = sys.platform, env=os.environ, home: Path | None 
 
 
 STUDIO = find_studio() or LINUX_STUDIO          # found once, when the program starts
+# The most memory (GB) one Bambu Studio run, with everything it starts, may use before it is stopped (config.toml
+# `slicer_memory_gb`): a number, 0 for no cap, or "auto" (the default: half this computer's memory, worked out when a
+# slice runs, 8 GB if that can't be read). A two-filament slice once used all of a 64 GB PC's memory and its page file
+# and took the PC down, so the cap is on by default. Windows only: elsewhere procutil.run_capped is a plain run.
+memory_gb: float | str = procutil.AUTO
+
+
+def configure(gb) -> None:
+    """Set the memory cap from the config at start-up: a number of GB (0 = no cap) or "auto"; anything else is auto."""
+    global memory_gb
+    memory_gb = procutil.normalize_memory_setting(gb)
 PROFILES = STUDIO / "resources" / "profiles" / "BBL"
 STUDIO_URL = "https://bambulab.com/en/download/studio"
 
@@ -350,13 +361,15 @@ def read_result(out_dir: Path, filename: str, supports_on: bool) -> Sliced:
 
 
 def slice_model(model: Path, out_dir: Path, quality: str, filament: str, overrides: dict,
-                orient: bool = True, scale: float = 1.0, timeout: float = 900, run=subprocess.run,
+                orient: bool = True, scale: float = 1.0, timeout: float = 900, run=None,
                 plate: int = 0, nozzle: float = NOZZLE, filament_overrides: dict | None = None,
-                printer_model: PrinterModel = A1) -> Sliced:
+                printer_model: PrinterModel = A1, memory_gb: float | str | None = None) -> Sliced:
     """Slice one model file into `<name>.gcode.3mf` in out_dir. `plate` picks one plate of a project
     3MF (1, 2, ...); 0 slices the first. `printer_model` (printers.py) picks the machine, start G-code and presets. `filament_overrides` are filament settings that replace the
     profile's (temperatures: the requested ones, or the loaded spool's range); none leaves the profile
-    as Bambu ships it."""
+    as Bambu ships it. Studio runs under a memory cap of `memory_gb` GB (a number, or "auto"; default: the configured one, see above)
+    and the wall-clock `timeout`; hitting either stops Studio and everything it started. `run` replaces the
+    runner in tests."""
     if model.suffix.lower() not in MODEL_TYPES:
         raise PrinterError(f"Can't slice {model.suffix or 'that'} files; use one of {MODEL_TYPES}.")
     if not 0.05 <= scale <= 20:
@@ -382,8 +395,17 @@ def slice_model(model: Path, out_dir: Path, quality: str, filament: str, overrid
                "--slice", str(plate), "--debug", "1", "--outputdir", str(out_dir), "--export-3mf", filename]
     if scale != 1.0:
         command += ["--scale", str(scale)]
+    cap = procutil.resolve_memory_gb(globals()["memory_gb"] if memory_gb is None else memory_gb)
     try:
-        run([*command, str(model)], capture_output=True, text=True, timeout=timeout, **no_window())
+        if run is None:
+            procutil.run_capped([*command, str(model)], memory_gb=cap, capture_output=True, text=True,
+                                timeout=timeout, **no_window())
+        else:
+            run([*command, str(model)], capture_output=True, text=True, timeout=timeout, **no_window())
+    except procutil.MemoryCapExceeded as e:
+        raise PrinterError(f"The slicer used more than {round(e.gb, 1):g} GB and was stopped, so nothing was sliced. "
+                           "The model may be too complex for its settings; try a simpler one or one filament. "
+                           "To allow more, raise slicer_memory_gb in config.toml.") from e
     except subprocess.TimeoutExpired as e:
         raise PrinterError("Slicing took too long and was stopped.") from e
     except OSError as e:

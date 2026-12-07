@@ -51,6 +51,9 @@ verdict_keep_photos = 500        # keep pictures of this many newest looks; labe
 detector_url = ""                # Obico ml_api, e.g. "http://127.0.0.1:3333"; empty = off
 detector_image_url = ""          # the picture the detector fetches, as seen from its container
 
+# --- slicing ---
+slicer_memory_gb = "auto"        # the most memory (GB) one Bambu Studio slice may use before it is stopped; "auto" = half this computer's memory (8 GB if that can't be read); a number sets it; 0 = no limit (Windows only)
+
 # --- webhook (optional) ---
 webhook_url = ""                 # POST JSON events (job started/ended, alerts, non-ok looks) here; empty = off
 webhook_secret = ""              # if set, bodies are signed: X-Printwarden-Signature: sha256=<HMAC-SHA256>

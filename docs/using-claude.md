@@ -129,8 +129,8 @@ phish the password page.
 
 | Tool | What it does |
 |---|---|
-| `add_spool` | Add a spool from a photo of its label: Claude reads the label itself, confirms in one short message, then calls this with the facts (type, colour hex and name, brand, weight, printed temperature ranges). `load_now` marks it loaded; `set_printer` (only when it goes on now and nothing is printing) also sets the printer's external spool |
-| `set_spool_on_printer` | Set the printer's external spool from a spool already in the records, and mark it loaded |
+| `add_spool` | Add a spool from a photo of its label: Claude reads the label itself, confirms in one short message, then calls this with the facts (type, colour hex and name, brand, weight, printed temperature ranges). `load_now` marks it loaded; `set_printer` (only when it goes on now and nothing is printing) also sets the printer's external spool, or the AMS slot named in `slot` ("A1" to "D4", "Ext" by default) |
+| `set_spool_on_printer` | Set the printer's external spool from a spool already in the records, and mark it loaded. With an AMS, `slot` ("A1" to "D4", or "Ext", the default) sets that slot instead and records the spool there |
 
 **Get a model printed**:
 
@@ -139,7 +139,7 @@ phish the password page.
 | `print_from_link` | Paste a model link (MakerWorld, Printables or a file): downloads it, slices it for the filament you name (it asks first if you did not), puts it on the printer, and returns time, filament, flags (several plates, long, large, supports) and the plate picture. It starts only when you say go (or "just print it") and the bed check passes; the usual safety checks all still apply |
 | `fetch_model`, `list_models`, `list_print_profiles`, `slice_model`, `send_to_printer` | The same steps one at a time: get a model, slice it with Bambu Studio (needs [Bambu Studio installed](slicing.md#finding-bambu-studio)), put it on the printer |
 | `upload_model` | Put a model Claude designed itself on the print server (gzip + base64 text, validated; same name replaces). Meant for small meshes: every character costs Claude output tokens, so big files go through the dashboard's New job page |
-| `start_print` | Start a sliced file, only after all the checks in [safety.md](safety.md) and a camera check of the bed. Bed leveling is on by default; flow calibration and timelapse are off unless asked |
+| `start_print` | Start a sliced file, only after all the checks in [safety.md](safety.md) and a camera check of the bed. Bed leveling is on by default; flow calibration and timelapse are off unless asked. On a P1S with an AMS it picks a slot for each filament the file uses (by type, then exact colour) and says which slot feeds which filament; when that is not clear it refuses and lists the candidates, and you name them with `slots` (one label per filament, in filament order, e.g. `["A2","A1"]`; `["Ext"]` for the external spool). The external spool can't be mixed with AMS slots. On an A1 `slots` is not needed |
 
 **Edit a model before slicing** (always saved as a new copy; the original is never changed, and Claude shows you the
 result first): `list_model_parts`, `preview_model`, `cut_model`, `delete_model_parts`. For "cut this off" or "remove the

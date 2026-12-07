@@ -40,9 +40,31 @@ def plate_png(path: Path, plate: int = 1) -> bytes | None:
         return None
 
 
+def _filaments(elements: list) -> list:
+    """The plate's `<filament>` entries as [{"index", "type", "color", "grams"}]. `index` is the project
+    filament's 0-based number (slice_info's id minus 1, which is also the position in Bambu's ams_mapping);
+    an entry with no id takes its place in the list. Missing details are None."""
+    out = []
+    for position, f in enumerate(elements):
+        try:
+            index = int(f.get("id")) - 1
+        except (TypeError, ValueError):
+            index = position
+        try:
+            grams = round(float(f.get("used_g")), 1)
+        except (TypeError, ValueError):
+            grams = None
+        out.append({"index": index, "type": f.get("type") or None, "color": f.get("color") or None,
+                    "grams": grams})
+    out.sort(key=lambda f: f["index"])      # slots are chosen in filament order, whatever order the file lists them
+    return out
+
+
 def slice_facts(path: Path, plate: int = 1) -> dict:
     """What the slicer says about a sliced .3mf: grams of filament, estimated seconds, and the
-    filament type. Empty when the file can't be read."""
+    filament type. A slice that uses more than one filament also lists them (`filaments`), so a job can
+    be charged to the spool in each slot; a one-filament slice leaves that out, as it always has. Empty
+    when the file can't be read."""
     try:
         with zipfile.ZipFile(path) as z:
             root = ET.fromstring(z.read("Metadata/slice_info.config"))
@@ -69,6 +91,9 @@ def slice_facts(path: Path, plate: int = 1) -> dict:
         kinds = [f.get("type") for f in p.findall("filament") if f.get("type")]
         if kinds:
             facts["material"] = kinds[0]
+        used = p.findall("filament")
+        if len(used) > 1:
+            facts["filaments"] = _filaments(used)
         return facts
     return {}
 
@@ -174,6 +199,8 @@ class Journal:
             if facts:
                 job["grams"], job["estimate_s"] = facts.get("grams"), facts.get("seconds")
                 job["material"] = job.get("material") or facts.get("material")
+                if facts.get("filaments"):
+                    job["filaments"] = facts["filaments"]       # the library charges each slot's spool
                 changed = True
         return changed
 

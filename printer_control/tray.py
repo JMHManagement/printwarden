@@ -21,13 +21,14 @@ import webbrowser
 from pathlib import Path
 
 from . import desktop
-from .procutil import CREATE_NO_WINDOW, RESTART_EXIT_CODE, no_window
+# The job-object helpers (make_job, assign_to_job, resume_process) live in procutil, shared with the slicer's memory cap.
+from .procutil import (CREATE_NO_WINDOW, CREATE_SUSPENDED, RESTART_EXIT_CODE, assign_to_job, make_job, no_window,
+                       resume_process)
 
 LOG_NAME, LOCK_NAME, STOP_NAME = "printwarden.log", "tray.lock", "tray.stop"
 LOG_LIMIT = 5_000_000            # bytes: the log is moved aside to printwarden.log.1 when it gets this big
 BACKOFF = (2, 5, 10, 30, 60)     # seconds before each restart of a child that keeps dying
 HEALTHY_AFTER = 60.0             # a child that ran this long starts the backoff over
-CREATE_SUSPENDED = 0x4          # Windows: start the child frozen, so it is in the job before it runs a line
 STOP_TIMEOUT_CODE = 3            # `tray --stop` exits with this when a tray was asked to quit and didn't; install.ps1
                                  # waits only for this one (any other failure means a broken venv, not a running tray)
 
@@ -391,79 +392,6 @@ def request_stop(home: Path, timeout: float = 20.0) -> str:
             return "stopped"
         time.sleep(0.3)
     return "timeout"
-
-
-# --- keeping the child inside this process's reach (Windows) ---------------------------------------------
-
-def make_job():
-    """Windows: a job object that kills everything assigned to it when its last handle closes. The tray holds
-    the handle for as long as it lives, so when the tray goes away however it goes (Quit, Task Manager, a
-    crash) whatever is in the job goes with it. Only the supervised child is assigned to it (assign_to_job),
-    not the tray: the browser and Notepad that the tray opens for the user must outlive it. None elsewhere,
-    or if Windows refuses."""
-    if sys.platform != "win32":
-        return None
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        class Basic(ctypes.Structure):
-            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
-                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
-                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
-                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
-                        ("SchedulingClass", wintypes.DWORD)]
-
-        class Extended(ctypes.Structure):
-            _fields_ = [("Basic", Basic), ("IoCounters", ctypes.c_uint64 * 6), ("ProcessMemoryLimit", ctypes.c_size_t),
-                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
-                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
-
-        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        k32.CreateJobObjectW.restype = wintypes.HANDLE
-        k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
-        job = k32.CreateJobObjectW(None, None)
-        info = Extended()
-        info.Basic.LimitFlags = 0x2000                  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        if job and k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
-            return job
-    except Exception:
-        pass
-    return None
-
-
-def assign_to_job(job, proc) -> bool:
-    """Put a just-started child in the job. Processes it starts afterwards (a venv's python.exe is a launcher
-    that starts the real interpreter; the program starts curl and ffmpeg) are in the job too. True if it took;
-    if not, Quit still ends the whole tree with taskkill /T."""
-    handle = getattr(proc, "_handle", None)
-    if not job or handle is None or sys.platform != "win32":
-        return False
-    try:
-        import ctypes
-        from ctypes import wintypes
-        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-        return bool(k32.AssignProcessToJobObject(job, int(handle)))
-    except Exception:
-        return False
-
-
-def resume_process(proc) -> bool:
-    """Windows: let a child that was started with CREATE_SUSPENDED run (ntdll.NtResumeProcess resumes its threads).
-    True if it took."""
-    handle = getattr(proc, "_handle", None)
-    if handle is None or sys.platform != "win32":
-        return False
-    try:
-        import ctypes
-        from ctypes import wintypes
-        ntdll = ctypes.WinDLL("ntdll")
-        ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
-        ntdll.NtResumeProcess.restype = ctypes.c_long
-        return ntdll.NtResumeProcess(int(handle)) == 0
-    except Exception:
-        return False
 
 
 # --- the tray itself ------------------------------------------------------------------------------------

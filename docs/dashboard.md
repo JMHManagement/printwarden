@@ -16,7 +16,7 @@ integrations). Install steps are in [install.md](install.md); every setting is i
   slices it, shows a preview and sends it. Starting always shows the checks first.
 - **History** lists every print with how it ended, a timelapse video if you want one, a "print again" button and some
   statistics.
-- **Printer** is everything else: print speed and fan, the light, your filament spools, maintenance reminders and
+- **Printer** is everything else: print speed and fan, the light, the AMS panel (only when the printer reports an AMS), your filament spools, maintenance reminders and
   **Settings** (phone notifications, keeping the screen awake, the lock, the Claude connector's address and password).
 
 The colour dot at the top right says whether the printer, the cameras and the watcher are all working; tap it for the
@@ -68,6 +68,16 @@ list. Anything that changes the printer asks for your 6-digit PIN.
   timelapse button (tap twice) that removes its frames and video. Not yet seen on a real print.
 - Spools are deducted when a job ends, by the slicer's grams (times the progress reached, for a job
   that didn't finish), from the spool marked loaded. Costs show only when a spool has a price per kg.
+  **With an AMS** each spool also has a slot ("A1" to "D4", or "Ext", the external spool, which is what "loaded"
+  means). A slot holds one spool. A job started from AMS slots is charged filament by filament to the spool in each
+  slot that fed it (the slicer's grams per filament, scaled by progress for a job that didn't finish), and its cost uses
+  each spool's own price per kg. A job started from the printer's screen, or with no slot record, is charged to the loaded
+  spool as before. The Filament page lists the spools in the AMS apart from the shelf, and where a spool can be put on the
+  printer there is a slot choice (Ext, plus A1 to D4 when the printer has an AMS). A spool's page can record which slot it
+  is in; that only keeps your records, it does not change what the printer thinks is in the slot.
+- **The AMS panel** (Printer page, shown only when the printer reports an AMS): one block per unit with its humidity, a
+  row per slot (colour, type and name, percent left or "?" when the printer does not know, "Empty"), a marker on the slot
+  feeding the printer, and a line for the external spool. Not yet seen on a real P1S with an AMS.
   Maintenance counts recorded print hours plus "hours the printer had before" (Maintenance page).
 - **Scan a spool** (Printer, Filament): photograph the spool's label with the phone camera. The same
   vision model as the bed check (`judges.make_label`, so it needs the watcher's judge on; with it off the form
@@ -83,7 +93,11 @@ list. Anything that changes the printer asks for your 6-digit PIN.
 - Starting a print from the dashboard: the page takes a fresh photo from each camera
   (`/api/bed-check`), you tick "the bed is empty", and `/api/start` then runs the connector's
   own `start_print` with all its checks. The photo's token is good for 3 minutes and one start. The
-  queue never starts anything by itself. The sheet also has three switches: bed leveling (on by
+  queue never starts anything by itself. On a printer with an AMS the sheet first asks the server which filaments the file
+  uses (`/api/ams/plan`) and shows one picker for each, with the filament's colour and type, listing the slots that hold that
+  type; the server's pick is preselected and its notes or problems are shown. Start stays off while a filament has no slot
+  chosen, no slot holds its type, the external spool is mixed with AMS slots, or two different filaments share a slot, and
+  the slots chosen go to `/api/start` as `slots` (the server checks them again). The sheet also has three switches: bed leveling (on by
   default), flow calibration and the printer's own timelapse (off by default) (see [safety.md](safety.md)).
 - Printer controls (`controls.py`): speed level and part fan any time during a print (the page asks
   before changing a running print); preheat (PLA 220/55, PETG 250/70, TPU 225/35, inside

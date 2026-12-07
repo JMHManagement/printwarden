@@ -1,0 +1,46 @@
+{
+  "_about": "A P1S push_status 'print' body trimmed to what the AMS code reads. Built by hand from the shapes in OpenBambuAPI mqtt.md, ha-bambulab pybambu/models.py (AMSList.print_update comment) and Bambu Studio's DevFilaSystem.cpp, not captured from a printer: tags and uuids are zeros, no serials. One AMS (A) with PLA red, PLA white, PETG green and an empty fourth slot; the external spool is empty.",
+  "command": "push_status",
+  "gcode_state": "IDLE",
+  "nozzle_temper": 25.0,
+  "mc_percent": 0,
+  "bed_temper": 24.0,
+  "nozzle_diameter": "0.4",
+  "ams": {
+    "ams": [
+      {
+        "id": "0",
+        "humidity": "4",
+        "temp": "0.0",
+        "tray": [
+          {"id": "0", "remain": 80, "tag_uid": "0000000000000000", "tray_id_name": "A00-R0", "tray_info_idx": "GFA00",
+           "tray_type": "PLA", "tray_sub_brands": "PLA Basic", "tray_color": "FF0000FF", "tray_weight": "1000",
+           "tray_diameter": "1.75", "bed_temp_type": "1", "bed_temp": "55", "nozzle_temp_max": "230", "nozzle_temp_min": "190",
+           "xcam_info": "000000000000000000000000", "tray_uuid": "00000000000000000000000000000000"},
+          {"id": "1", "remain": 100, "tag_uid": "0000000000000000", "tray_id_name": "A00-W1", "tray_info_idx": "GFA00",
+           "tray_type": "PLA", "tray_sub_brands": "PLA Basic", "tray_color": "FFFFFFFF", "tray_weight": "1000",
+           "tray_diameter": "1.75", "bed_temp_type": "1", "bed_temp": "55", "nozzle_temp_max": "230", "nozzle_temp_min": "190",
+           "xcam_info": "000000000000000000000000", "tray_uuid": "00000000000000000000000000000000"},
+          {"id": "2", "remain": -1, "tag_uid": "0000000000000000", "tray_id_name": "", "tray_info_idx": "GFG99",
+           "tray_type": "PETG", "tray_sub_brands": "", "tray_color": "00AE42FF", "tray_weight": "0",
+           "tray_diameter": "0.00", "bed_temp_type": "0", "bed_temp": "0", "nozzle_temp_max": "260", "nozzle_temp_min": "220",
+           "xcam_info": "000000000000000000000000", "tray_uuid": "00000000000000000000000000000000"},
+          {"id": "3"}
+        ]
+      }
+    ],
+    "ams_exist_bits": "1",
+    "tray_exist_bits": "7",
+    "tray_is_bbl_bits": "3",
+    "tray_now": "255",
+    "tray_read_done_bits": "7",
+    "tray_reading_bits": "0",
+    "tray_tar": "255",
+    "version": 3,
+    "insert_flag": true,
+    "power_on_flag": false
+  },
+  "vt_tray": {"id": "254", "tag_uid": "0000000000000000", "tray_id_name": "", "tray_info_idx": "", "tray_type": "",
+              "tray_sub_brands": "", "tray_color": "00000000", "tray_weight": "0", "tray_diameter": "0.00",
+              "nozzle_temp_max": "0", "nozzle_temp_min": "0", "remain": 0}
+}

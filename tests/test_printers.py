@@ -386,3 +386,19 @@ def test_other_refusals_keep_their_own_reason():
     with pytest.raises(PrinterError, match="busy") as e:
         make(echo(result="failed", reason="busy")).resume()
     assert "Developer Mode" not in str(e.value)
+
+
+# ---------- the AMS flag ----------
+
+def test_the_p1s_takes_an_ams_and_the_a1_is_left_without_one():
+    assert P1S.ams is True and A1.ams is False
+
+
+@pytest.mark.skipif(not any(p.is_dir() for p in STUDIO_PROFILES), reason="Bambu Studio isn't installed here")
+@pytest.mark.parametrize("model", [A1, P1S])
+def test_the_ams_flag_follows_bambu_studios_printer_file(model):
+    """C12 (P1S): use_ams_type "generic", support_ams_humidity. N2S (A1): "f1", the AMS lite: not supported here."""
+    root = next(p for p in STUDIO_PROFILES if p.is_dir())
+    info = json.loads((root.parent.parent / "printers" / f"{model.model_id}.json").read_text(encoding="utf-8"))["00.00.00.00"]
+    assert (info["use_ams_type"] == "generic") is model.ams
+    assert info["print"]["support_ams_humidity"] is model.ams

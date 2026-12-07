@@ -1,3 +1,5 @@
+import pytest
+
 from printer_control import state
 
 FULL = {"gcode_state": "RUNNING", "nozzle_temper": 219.96, "nozzle_target_temper": 220,
@@ -240,3 +242,223 @@ def test_can_start_only_when_idle_and_healthy():
     assert not state.can_start({})[0]
     ok, why = state.can_start({"gcode_state": "IDLE", "hms": [{"attr": 0x03000100, "code": 0x00010007}]})
     assert not ok and "HMS_0300_0100_0001_0007" in why
+
+
+# ---------- the AMS ----------
+# Shapes: tests/fixtures/p1s_ams_pushall.json (OpenBambuAPI mqtt.md, ha-bambulab, Bambu Studio's DevFilaSystem.cpp).
+import copy
+import json
+from pathlib import Path
+
+AMS_FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "p1s_ams_pushall.json").read_text(encoding="utf-8"))
+
+
+def ams_state(**changes) -> dict:
+    s = copy.deepcopy({k: v for k, v in AMS_FIXTURE.items() if not k.startswith("_")})
+    s.update(changes)
+    return s
+
+
+def tray(unit_state: dict, n: int, unit: int = 0) -> dict:
+    return next(t for t in unit_state["ams"]["ams"][unit]["tray"] if t["id"] == str(n))
+
+
+def test_a_partial_ams_delta_keeps_every_other_unit_tray_and_field():
+    s = ams_state()
+    state.merge(s, {"ams": {"ams": [{"id": "0", "tray": [{"id": "1", "remain": 40}]}], "tray_now": "1"}})
+    assert tray(s, 1)["remain"] == 40 and tray(s, 1)["tray_type"] == "PLA" and tray(s, 1)["tray_color"] == "FFFFFFFF"
+    assert tray(s, 0)["tray_color"] == "FF0000FF" and tray(s, 2)["tray_type"] == "PETG"
+    assert s["ams"]["ams"][0]["humidity"] == "4" and s["ams"]["tray_now"] == "1"
+    assert len(s["ams"]["ams"][0]["tray"]) == 4 and s["ams"]["tray_exist_bits"] == "7"
+
+
+def test_a_delta_for_the_unit_alone_keeps_its_trays():
+    s = ams_state()
+    state.merge(s, {"ams": {"ams": [{"id": "0", "humidity": "2"}]}})
+    assert s["ams"]["ams"][0]["humidity"] == "2" and tray(s, 0)["tray_type"] == "PLA"
+
+
+def test_a_new_unit_is_added_beside_the_known_one():
+    s = ams_state()
+    state.merge(s, {"ams": {"ams": [{"id": "1", "tray": [{"id": "0", "tray_type": "PLA", "tray_color": "000000FF"}]}]}})
+    assert [u["id"] for u in s["ams"]["ams"]] == ["0", "1"] and tray(s, 2)["tray_type"] == "PETG"
+
+
+def test_a_tray_with_only_its_id_empties_the_slot_for_good():
+    s = ams_state()
+    state.merge(s, {"ams": {"ams": [{"id": "0", "tray": [{"id": "0"}]}], "tray_exist_bits": "6"}})
+    assert tray(s, 0) == {"id": "0"}                         # none of the old PLA is left behind
+    state.merge(s, {"ams": {"ams": [{"id": "0", "tray": [{"id": "0", "tray_type": "ABS", "tray_color": "112233FF"}]}]}})
+    assert tray(s, 0) == {"id": "0", "tray_type": "ABS", "tray_color": "112233FF"}
+
+
+def test_a_full_tray_update_over_an_empty_slot_is_just_the_new_tray():
+    s = ams_state()
+    state.merge(s, {"ams": {"ams": [{"id": "0", "tray": [{"id": "3", "tray_type": "TPU", "tray_color": "000000FF"}]}]}})
+    assert tray(s, 3) == {"id": "3", "tray_type": "TPU", "tray_color": "000000FF"}
+
+
+def test_other_lists_are_still_replaced_whole():
+    s = state.merge({"hms": [{"attr": 1, "code": 2}], "ams": {"ams": []}}, {"hms": [], "ams": {"ams": []}})
+    assert s["hms"] == []
+
+
+def test_the_slots_read_in_order_with_the_screens_names():
+    slots = state.ams_slots(ams_state())
+    assert [s["slot"] for s in slots] == ["A1", "A2", "A3", "A4"]
+    a1, a2, a3, a4 = slots
+    assert a1 == {"slot": "A1", "unit": 0, "tray": 0, "index": 0, "empty": False, "type": "PLA", "color": "#FF0000",
+                  "name": "PLA Basic", "remain_percent": 80, "nozzle_min": 190, "nozzle_max": 230,
+                  "tray_info_idx": "GFA00", "active": False}
+    assert a3["type"] == "PETG" and a3["color"] == "#00AE42" and a3["remain_percent"] is None and a3["name"] is None
+    assert a4["empty"] is True and a4["type"] is None and a4["color"] is None and a4["tray_info_idx"] == ""
+    assert a2["index"] == 1 and a3["index"] == 2 and a4["index"] == 3
+
+
+def test_an_alpha_of_zero_means_no_colour_was_set():
+    s = ams_state()
+    tray(s, 0)["tray_color"] = "00000000"
+    assert state.ams_slots(s)[0]["color"] is None and state.ams_slots(s)[0]["type"] == "PLA"
+
+
+def test_the_exist_bits_make_a_slot_empty_even_when_stale_tray_data_is_left():
+    s = ams_state()
+    s["ams"]["tray_exist_bits"] = "5"             # slot 2 (bit 1) has no spool
+    slots = state.ams_slots(s)
+    assert slots[1]["empty"] is True and slots[0]["empty"] is False and slots[2]["empty"] is False
+
+
+def test_a_spool_with_no_type_set_is_loaded_but_has_no_type():
+    s = ams_state()
+    state.merge(s, {"ams": {"ams": [{"id": "0", "tray": [{"id": "3", "tray_type": "", "tray_color": "00000000"}]}],
+                            "tray_exist_bits": "f"}})
+    a4 = state.ams_slots(s)[3]
+    assert a4["empty"] is False and a4["type"] is None
+
+
+def test_a_second_unit_continues_the_slot_letters():
+    s = ams_state()
+    state.merge(s, {"ams": {"ams": [{"id": "1", "tray": [{"id": "2", "tray_type": "ABS", "tray_color": "111111FF"}]}],
+                            "tray_exist_bits": "47"}})
+    slots = {x["slot"]: x for x in state.ams_slots(s)}
+    assert slots["B3"]["type"] == "ABS" and slots["B3"]["index"] == 6 and slots["B3"]["unit"] == 1 and slots["B3"]["tray"] == 2
+    assert slots["B1"]["empty"] is True and [x["slot"] for x in state.ams_slots(s)][4:] == ["B1", "B2", "B3", "B4"]
+
+
+@pytest.mark.parametrize("now,label,active", [("255", None, None), ("254", "Ext", None), ("0", "A1", "A1"),
+                                              ("5", "B2", "B2"), (3, "A4", "A4"), ("16", None, None), ("junk", None, None)])
+def test_the_loading_slot_comes_from_tray_now(now, label, active):
+    s = ams_state()
+    s["ams"]["tray_now"] = now
+    assert state.active_slot(s) == label
+    if label and label != "Ext" and label[0] == "A":
+        assert [x["slot"] for x in state.ams_slots(s) if x["active"]] == [active]
+    else:
+        assert not any(x["active"] for x in state.ams_slots(s))
+
+
+def test_no_tray_now_means_no_active_slot():
+    s = ams_state()
+    del s["ams"]["tray_now"]
+    assert state.active_slot(s) is None and state.active_slot({}) is None
+
+
+def test_the_unit_reads_its_humidity_and_temperature():
+    s = ams_state()
+    s["ams"]["ams"][0].update(humidity="3", humidity_raw="27", temp="24.5")
+    (unit,) = state.ams_units(s)
+    assert unit["unit"] == 0 and unit["name"] == "A" and unit["humidity_level"] == 3 and unit["humidity_percent"] == 27
+    assert unit["temp_c"] == 24.5 and [x["slot"] for x in unit["slots"]] == ["A1", "A2", "A3", "A4"]
+    plain = state.ams_units(ams_state())[0]                 # the P1S sends the level only
+    assert plain["humidity_level"] == 4 and plain["humidity_percent"] is None and plain["temp_c"] == 0.0
+
+
+@pytest.mark.parametrize("bad", ["", "x", "9", "0", None])
+def test_a_humidity_level_that_is_not_1_to_5_is_unknown(bad):
+    s = ams_state()
+    s["ams"]["ams"][0]["humidity"] = bad
+    assert state.ams_units(s)[0]["humidity_level"] is None
+
+
+def test_has_ams_needs_a_reported_unit():
+    assert state.has_ams(ams_state()) is True
+    assert state.has_ams({"gcode_state": "IDLE"}) is False and state.has_ams({"ams": {}}) is False
+    assert state.has_ams({"ams": {"ams": []}}) is False and state.has_ams({"ams": "x"}) is False
+    assert state.has_ams({"ams": {"ams": [{"humidity": "4"}]}}) is False          # no unit id
+
+
+def test_the_summary_carries_the_ams():
+    info = state.summarize(ams_state())
+    assert info["ams"]["active"] is None and [u["name"] for u in info["ams"]["units"]] == ["A"]
+    assert info["ams"]["units"][0]["slots"][2]["type"] == "PETG"
+    assert info["filament"] is None            # the external spool is reported as before
+
+
+def test_an_a1_report_without_an_ams_has_none_in_its_summary():
+    assert state.summarize(FULL)["ams"] is None
+    assert "ams" in state.summarize(FULL)
+    assert state.summarize({**FULL, "ams": {"tray_now": "255"}})["ams"] is None
+
+
+def test_ams_readers_survive_garbage():
+    for junk in ({"ams": {"ams": [None, 5, {"id": "x"}, {"id": "0", "tray": "no"}]}},
+                 {"ams": {"ams": [{"id": "0", "tray": [None, {"id": "9"}, {"id": "q"}]}], "tray_exist_bits": "zz"}}):
+        state.ams_slots(junk), state.ams_units(junk), state.active_slot(junk), state.summarize(junk)
+
+
+def full_report(**changes) -> dict:
+    return {"gcode_state": "IDLE", "nozzle_temper": 25.0, "mc_percent": 0, **changes}
+
+
+def test_a_report_saying_no_unit_exists_removes_the_ams():
+    """ams_exist_bits (a bit per unit: Bambu Studio's DevFilaSystem.cpp, ha-bambulab) comes with a full AMS report."""
+    s = ams_state()
+    state.merge(s, full_report(ams={"ams": [], "ams_exist_bits": "0"}))
+    assert state.has_ams(s) is False and s["ams"]["ams"] == []
+
+
+def test_a_report_whose_unit_bits_drop_a_unit_removes_that_unit_and_keeps_the_others():
+    s = ams_state()
+    state.merge(s, {"ams": {"ams": [{"id": "1", "tray": [{"id": "0", "tray_type": "ABS", "tray_color": "111111FF"}]}],
+                            "tray_exist_bits": "17", "ams_exist_bits": "3"}})
+    assert [u["id"] for u in s["ams"]["ams"]] == ["0", "1"]
+    state.merge(s, full_report(ams={"ams": [{"id": "0", "tray": [{"id": "0"}]}], "ams_exist_bits": "1"}))
+    assert [u["id"] for u in s["ams"]["ams"]] == ["0"] and tray(s, 2)["tray_type"] == "PETG"
+    state.merge(s, {"ams": {"ams_exist_bits": "0"}})                # the bits alone say it too
+    assert state.has_ams(s) is False
+
+
+def test_a_delta_that_merely_carries_the_three_full_report_keys_does_not_wipe_the_ams():
+    s = ams_state()
+    state.merge(s, {"ams": {"ams": [{"id": "1", "tray": [{"id": "0", "tray_type": "ABS", "tray_color": "111111FF"}]}]}})
+    state.merge(s, full_report(ams={"ams": [{"id": "0", "tray": [{"id": "1", "remain": 50}]}]}))
+    assert [u["id"] for u in s["ams"]["ams"]] == ["0", "1"]
+    assert tray(s, 1)["remain"] == 50 and tray(s, 0)["tray_type"] == "PLA" and tray(s, 2)["tray_type"] == "PETG"
+    assert [x["slot"] for x in state.ams_slots(s)][:2] == ["A1", "A2"] and len(state.ams_slots(s)) == 8
+
+
+def test_a_partial_report_with_no_ams_list_keeps_the_units():
+    s = ams_state()
+    state.merge(s, {"gcode_state": "RUNNING", "ams": {"tray_now": "1"}})
+    assert state.has_ams(s)
+    state.merge(s, {"ams": {"ams": []}})                    # a delta, not a full report: nothing to fold
+    assert state.has_ams(s)
+
+
+def test_units_and_trays_without_an_id_are_ignored_not_appended():
+    s = ams_state()
+    for _ in range(3):
+        state.merge(s, {"ams": {"ams": [{"humidity": "2"}, {"id": "0", "tray": [{"remain": 5}]}]}})
+    assert len(s["ams"]["ams"]) == 1 and len(s["ams"]["ams"][0]["tray"]) == 4
+    state.merge(s, full_report(ams={"ams": [{"humidity": "2"}, {"id": "0"}]}))
+    assert [u["id"] for u in s["ams"]["ams"]] == ["0"]
+
+
+class NoAms:
+    ams = False
+
+
+def test_a_model_without_ams_support_reports_none_whatever_the_printer_sends():
+    s = ams_state()
+    assert state.summarize(s)["ams"] is not None and state.summarize(s, NoAms)["ams"] is None
+    assert state.summarize(s, type("M", (), {"ams": True}))["ams"] is not None

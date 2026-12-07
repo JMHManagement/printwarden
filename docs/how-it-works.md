@@ -44,7 +44,8 @@ USB webcam ─ffmpeg─►  CameraFeed (webcam, on demand)
 | `journal.py`, `library.py`, `push.py` | History and timelapse; spools, queue, maintenance; Web Push |
 | `dashboard.py` + `dashboard.html` | The web server and the single-page app |
 | `remote.py`, `tools.py` | The Claude connector: a one-user OAuth server and the tools it offers (see [claude.md](using-claude.md)) |
-| `printers.py` | The printer-model table (A1, P1S): Bambu's ids, start G-code line, profile names, nozzles, capabilities |
+| `printers.py` | The printer-model table (A1, P1S): Bambu's ids, start G-code line, profile names, nozzles, capabilities (the P1S has an AMS, the A1 row does not) |
+| `ams.py` | The AMS rules, pure: which slot feeds each filament a plate uses, and the `ams_mapping` for the start command |
 | `setup.py`, `discover.py` | First-run setup page and finding the printer |
 | `tray.py`, `desktop.py` | The desktop app: a tray icon that runs the program as a supervised child process, and the Start Menu / launcher / start-at-login entries |
 | `backup.py`, `webhook.py` | Backup/restore, JSON webhook |
@@ -101,7 +102,7 @@ data/backups/        copies saved automatically before a restore
 
 Seen on the A1 unless it says otherwise; the P1S is expected to match but has not been run on real hardware.
 
-- One external spool: the filament type and colour come from the printer's external-spool report. An AMS, if the printer has one, is not used or reported on.
+- The external spool's type and colour come from the printer's external-spool report. On a P1S the AMS report (units, slots, humidity, which slot is feeding) is merged by unit and slot id, because the printer sends only what changed; a slot that reports only its id is empty. The A1 reports no AMS and behaves as before. Spool records know their slot ("A1" to "D4", or "Ext"), and a job's grams are deducted from the spool in each slot that fed it. Not yet seen on a real P1S with an AMS.
 - The camera on port 6000 is a single stream (the P1S's live view is the same local stream in Bambu's printer file); the webcam is a separate USB device read with `ffmpeg`.
 - A few connections at once: the Bambu app, Bambu Studio and this program each hold one.
 - The levelling key in a start command: firmware reads `bed_leveling` or `bed_levelling` depending on the
